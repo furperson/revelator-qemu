@@ -598,6 +598,7 @@ struct ArchCPU {
 #if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
     bool revelator_enabled;
     bool revelator_arrive_first;
+    uint32_t revelator_hash;
     uint32_t revelator_l1_entries;
     uint32_t revelator_l2_entries;
     uint32_t revelator_degree;

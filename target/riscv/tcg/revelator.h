@@ -5,6 +5,8 @@
 #include "cpu.h"
 #include "exec/vaddr.h"
 #include "exec/mmu-access-type.h"
+/* This extension uses the custom supervisor CSR window 0x5c0-0x5c8. */
+#define CSR_REVELATOR_HASH 0x5c8
 
 bool riscv_revelator_realize(RISCVCPU *cpu, Error **errp);
 void riscv_revelator_unrealize(CPURISCVState *env);

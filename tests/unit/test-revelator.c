@@ -32,25 +32,71 @@ static void test_hash(void)
 
     for (unsigned i = 0; i < ARRAY_SIZE(vectors); i++) {
         for (unsigned j = 0; j < ARRAY_SIZE(vectors[i].hash); j++) {
-            g_assert_cmphex(revelator_hash24(vectors[i].x, vectors[i].id,
+            g_assert_cmphex(revelator_hash24(REVELATOR_HASH_CITYHASH,
+                                             vectors[i].x, vectors[i].id,
                                              vectors[i].secret, j + 1),
                             ==, vectors[i].hash[j]);
         }
     }
-    g_assert_cmphex(revelator_data_pa(va, 1, 2, 1), ==, 0xb63fd000);
-    g_assert_cmphex(revelator_data_pa(va + 4095, 1, 2, 2), ==, 0x8711afff);
-    g_assert_cmphex(revelator_data_pa(va + 4095, 1, 2, 3), ==, 0xedb91fff);
-    g_assert_cmphex(revelator_pte_pa(va, 1, 2), ==, 0xc7ffb000);
-    g_assert_cmphex(revelator_pte_pa(va + 511 * 4096, 1, 2),
-                    ==, 0xc7ffbff8);
-    g_assert_cmphex(revelator_pte_pa(va + 512 * 4096, 1, 2) >> 12, !=,
-                    0xc7ffb);
+    g_assert_cmphex(revelator_data_pa(REVELATOR_HASH_CITYHASH, va, 1, 2, 1),
+                    ==, 0xb63fd000);
+    g_assert_cmphex(revelator_data_pa(REVELATOR_HASH_CITYHASH, va + 4095, 1,
+                                      2, 2), ==, 0x8711afff);
+    g_assert_cmphex(revelator_data_pa(REVELATOR_HASH_CITYHASH, va + 4095, 1,
+                                      2, 3), ==, 0xedb91fff);
+    g_assert_cmphex(revelator_pte_pa(REVELATOR_HASH_CITYHASH, va, 1, 2),
+                    ==, 0xc7ffb000);
+    g_assert_cmphex(revelator_pte_pa(REVELATOR_HASH_CITYHASH, va + 511 * 4096,
+                                     1, 2), ==, 0xc7ffbff8);
+    g_assert_cmphex(revelator_pte_pa(REVELATOR_HASH_CITYHASH, va + 512 * 4096,
+                                     1, 2) >> 12, !=, 0xc7ffb);
     g_assert_cmphex(revelator_vpn(UINT64_MAX), ==, UINT64_C(0xfffffffff));
-    g_assert_cmphex(revelator_data_pa(UINT64_MAX, vectors[3].id,
-                                      vectors[3].secret, 1), ==, 0xf8784fff);
-    g_assert_cmphex(revelator_pte_pa(UINT64_MAX, vectors[3].id,
-                                     vectors[3].secret), ==, 0xab347ff8);
+    g_assert_cmphex(revelator_data_pa(REVELATOR_HASH_CITYHASH, UINT64_MAX,
+                                      vectors[3].id, vectors[3].secret, 1),
+                    ==, 0xf8784fff);
+    g_assert_cmphex(revelator_pte_pa(REVELATOR_HASH_CITYHASH, UINT64_MAX,
+                                     vectors[3].id, vectors[3].secret),
+                    ==, 0xab347ff8);
 
+    static const struct {
+        RevelatorHash algorithm;
+        uint64_t x, id, secret;
+        uint64_t hash[3];
+    } compact[] = {
+        { REVELATOR_HASH_MIX13, 0, 0, 0,
+          { UINT64_C(0xe220a8397b1dcdaf),
+            UINT64_C(0x6e789e6aa1b965f4),
+            UINT64_C(0x6c45d188009454f) } },
+        { REVELATOR_HASH_MIX13, UINT64_C(0x10000000), 1, 2,
+          { UINT64_C(0xb4f30eefaf3d8476),
+            UINT64_C(0x740d9a7556b162d5),
+            UINT64_C(0xfd210a2b08c45481) } },
+        { REVELATOR_HASH_MULTIPLY_SHIFT, 0, 0, 0,
+          { UINT64_C(0x105de), UINT64_C(0x20bbd), UINT64_C(0x3119b) } },
+        { REVELATOR_HASH_MULTIPLY_SHIFT, UINT64_C(0x10000000), 1, 2,
+          { UINT64_C(0x1c2b5), UINT64_C(0x2c894), UINT64_C(0x3ce72) } },
+    };
+
+    for (unsigned i = 0; i < ARRAY_SIZE(compact); i++) {
+        for (unsigned j = 0; j < ARRAY_SIZE(compact[i].hash); j++) {
+            g_assert_cmphex(revelator_hash24(compact[i].algorithm,
+                                             compact[i].x, compact[i].id,
+                                             compact[i].secret, j + 1),
+                            ==, compact[i].hash[j]);
+        }
+    }
+    g_assert_cmphex(revelator_data_pa(REVELATOR_HASH_MIX13, va, 1, 2, 1),
+                    ==, 0xd8476000);
+    g_assert_cmphex(revelator_data_pa(REVELATOR_HASH_MIX13, va + 4095, 1,
+                                      2, 2), ==, 0x962d5fff);
+    g_assert_cmphex(revelator_pte_pa(REVELATOR_HASH_MIX13, va, 1, 2),
+                    ==, 0x8c28a000);
+    g_assert_cmphex(revelator_data_pa(REVELATOR_HASH_MULTIPLY_SHIFT, va, 1, 2,
+                                      1), ==, 0x9c2b5000);
+    g_assert_cmphex(revelator_data_pa(REVELATOR_HASH_MULTIPLY_SHIFT,
+                                      va + 4095, 1, 2, 3), ==, 0xbce72fff);
+    g_assert_cmphex(revelator_pte_pa(REVELATOR_HASH_MULTIPLY_SHIFT, va, 1, 2),
+                    ==, 0x813fb000);
 }
 
 static RevelatorConfig test_config(uint32_t bandwidth)

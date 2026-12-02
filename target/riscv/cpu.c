@@ -2899,6 +2899,7 @@ static const Property riscv_cpu_properties[] = {
     DEFINE_PROP_BOOL("revelator", RISCVCPU, revelator_enabled, false),
     DEFINE_PROP_BOOL("revelator-arrive-first", RISCVCPU, revelator_arrive_first,
                      false),
+    DEFINE_PROP_UINT32("revelator-hash", RISCVCPU, revelator_hash, 0),
     DEFINE_PROP_UINT32("revelator-l1-entries", RISCVCPU, revelator_l1_entries,
                        16),
     DEFINE_PROP_UINT32("revelator-l2-entries", RISCVCPU, revelator_l2_entries,

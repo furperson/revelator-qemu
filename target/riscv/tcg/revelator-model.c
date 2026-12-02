@@ -61,13 +61,35 @@ static uint64_t hash_seed0(uint64_t x, uint64_t mm_id, uint64_t secret)
                       a + rotate_right(mm_id + CITY_K2, 18) + c, mul) - CITY_K2;
 }
 
-
-uint64_t revelator_hash24(uint64_t x, uint64_t mm_id,
-                          uint64_t secret, uint64_t seed)
+static uint64_t mix13(uint64_t x)
 {
-    return hash_len16(hash_seed0(x, mm_id, secret), seed, CITY_KMUL);
+    x ^= x >> 30;
+    x *= UINT64_C(0xbf58476d1ce4e5b9);
+    x ^= x >> 27;
+    x *= UINT64_C(0x94d049bb133111eb);
+    x ^= x >> 31;
+    return x;
 }
 
+static uint64_t compact_hash(RevelatorHash algorithm, uint64_t x,
+                             uint64_t salt, uint64_t seed)
+{
+    uint64_t z = x + salt + seed * UINT64_C(0x9e3779b97f4a7c15);
+
+    if (algorithm == REVELATOR_HASH_MIX13) {
+        return mix13(z);
+    }
+    return (z * UINT64_C(0x61c8864680b583eb)) >> 45;
+}
+
+uint64_t revelator_hash24(RevelatorHash algorithm, uint64_t x,
+                          uint64_t mm_id, uint64_t secret, uint64_t seed)
+{
+    if (algorithm == REVELATOR_HASH_CITYHASH) {
+        return hash_len16(hash_seed0(x, mm_id, secret), seed, CITY_KMUL);
+    }
+    return compact_hash(algorithm, x, mix13(mm_id) ^ secret, seed);
+}
 
 
 uint64_t revelator_vpn(uint64_t va)
@@ -87,18 +109,20 @@ static uint64_t data_offset(uint64_t va)
     return va & ((1 << REVELATOR_PAGE_SHIFT) - 1);
 }
 
-uint64_t revelator_data_pa(uint64_t va, uint64_t mm_id,
-                           uint64_t secret, unsigned tier)
+uint64_t revelator_data_pa(RevelatorHash algorithm, uint64_t va,
+                           uint64_t mm_id, uint64_t secret, unsigned tier)
 {
-    uint64_t hash = revelator_hash24(revelator_vpn(va), mm_id, secret, tier);
+    uint64_t hash = revelator_hash24(algorithm, revelator_vpn(va), mm_id,
+                                     secret, tier);
 
     return candidate_page(hash) | data_offset(va);
 }
 
-uint64_t revelator_pte_pa(uint64_t va, uint64_t mm_id, uint64_t secret)
+uint64_t revelator_pte_pa(RevelatorHash algorithm, uint64_t va,
+                          uint64_t mm_id, uint64_t secret)
 {
     uint64_t vpn = revelator_vpn(va);
-    uint64_t hash = revelator_hash24(vpn >> 9, mm_id, secret, 1);
+    uint64_t hash = revelator_hash24(algorithm, vpn >> 9, mm_id, secret, 1);
 
     return candidate_page(hash) | ((vpn & 511) << 3);
 }
@@ -319,15 +343,30 @@ void revelator_model_issue(RevelatorModel *model, RevelatorAccess access,
         return;
     }
     /* The PTE rule is independent of data degree, confidence and bandwidth. */
-    issued = issue(model, walk, REVELATOR_PTE,
-                   revelator_pte_pa(walk->va, mm_id, secret), allowed, opaque);
+    if (model->cfg.hash == REVELATOR_HASH_CITYHASH) {
+        issued = issue(model, walk, REVELATOR_PTE,
+                       revelator_pte_pa(REVELATOR_HASH_CITYHASH, walk->va,
+                                        mm_id, secret), allowed, opaque);
+    } else {
+        uint64_t vpn = revelator_vpn(walk->va);
+        uint64_t salt = mix13(mm_id) ^ secret;
+        uint64_t hash = compact_hash(model->cfg.hash, vpn >> 9, salt, 1);
+
+        issued = issue(model, walk, REVELATOR_PTE,
+                       candidate_page(hash) | ((vpn & 511) << 3),
+                       allowed, opaque);
+    }
     if (access.data_mask) {
-        uint64_t unseeded = hash_seed0(revelator_vpn(walk->va), mm_id, secret);
+        uint64_t vpn = revelator_vpn(walk->va);
         uint64_t offset = data_offset(walk->va);
+        bool cityhash = model->cfg.hash == REVELATOR_HASH_CITYHASH;
+        uint64_t base = cityhash ? hash_seed0(vpn, mm_id, secret) :
+                                   mix13(mm_id) ^ secret;
 
         for (unsigned i = 0; i < REVELATOR_DATA_TIERS; i++) {
             if (access.data_mask & (1u << i)) {
-                uint64_t hash = hash_len16(unseeded, i + 1, CITY_KMUL);
+                uint64_t hash = cityhash ? hash_len16(base, i + 1, CITY_KMUL) :
+                    compact_hash(model->cfg.hash, vpn, base, i + 1);
 
                 issued |= issue(model, walk, i, candidate_page(hash) | offset,
                                 allowed, opaque);

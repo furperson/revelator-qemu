@@ -12,7 +12,14 @@ enum {
     REVELATOR_TLB_MAX_ENTRIES = 1024,
 };
 
+typedef enum RevelatorHash {
+    REVELATOR_HASH_CITYHASH = 0,
+    REVELATOR_HASH_MIX13 = 1,
+    REVELATOR_HASH_MULTIPLY_SHIFT = 2,
+} RevelatorHash;
+
 typedef struct RevelatorConfig {
+    RevelatorHash hash;
     uint32_t l1_entries;
     uint32_t l2_entries;
     uint32_t degree;
@@ -58,12 +65,13 @@ typedef void (*RevelatorRequestEvent)(void *opaque, uint64_t id,
                                       const char *action, bool exact,
                                       bool line_match);
 
-uint64_t revelator_hash24(uint64_t x, uint64_t mm_id,
-                          uint64_t secret, uint64_t seed);
+uint64_t revelator_hash24(RevelatorHash algorithm, uint64_t x,
+                          uint64_t mm_id, uint64_t secret, uint64_t seed);
 uint64_t revelator_vpn(uint64_t va);
-uint64_t revelator_data_pa(uint64_t va, uint64_t mm_id,
-                           uint64_t secret, unsigned tier);
-uint64_t revelator_pte_pa(uint64_t va, uint64_t mm_id, uint64_t secret);
+uint64_t revelator_data_pa(RevelatorHash algorithm, uint64_t va,
+                           uint64_t mm_id, uint64_t secret, unsigned tier);
+uint64_t revelator_pte_pa(RevelatorHash algorithm, uint64_t va,
+                          uint64_t mm_id, uint64_t secret);
 unsigned revelator_tier_mask(const RevelatorConfig *cfg,
                              const RevelatorCounts *counts);
 

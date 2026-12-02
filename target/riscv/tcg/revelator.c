@@ -18,6 +18,7 @@ typedef struct RevelatorIdentity {
     uint64_t mm_id;
     uint64_t secret;
     uint64_t satp;
+    uint32_t hash;
 } RevelatorIdentity;
 
 
@@ -29,6 +30,7 @@ typedef struct RISCVRevelator {
     RevelatorIdentity active;
     RevelatorCounts staged_counts;
     uint64_t generation;
+    uint32_t hash;
     bool bound;
     bool arrive_first;
 } RISCVRevelator;
@@ -64,6 +66,7 @@ bool riscv_revelator_realize(RISCVCPU *cpu, Error **errp)
     Object *machine = qdev_get_machine();
     MachineState *ms;
     RevelatorConfig cfg = {
+        .hash = cpu->revelator_hash,
         .l1_entries = cpu->revelator_l1_entries,
         .l2_entries = cpu->revelator_l2_entries,
         .degree = cpu->revelator_degree,
@@ -93,12 +96,13 @@ bool riscv_revelator_realize(RISCVCPU *cpu, Error **errp)
         error_setg(errp, "Revelator requires a single 2 GiB ordinary RAM bank");
         return false;
     }
-    if (cfg.l1_entries > REVELATOR_TLB_MAX_ENTRIES ||
+    if (cfg.hash > REVELATOR_HASH_MULTIPLY_SHIFT ||
+        cfg.l1_entries > REVELATOR_TLB_MAX_ENTRIES ||
         cfg.l2_entries > REVELATOR_TLB_MAX_ENTRIES ||
         cfg.degree > REVELATOR_DATA_TIERS ||
         cfg.bandwidth > REVELATOR_DATA_TIERS || cfg.threshold > 100 ||
         !cfg.window) {
-        error_setg(errp, "Invalid Revelator cache, degree, threshold, "
+        error_setg(errp, "Invalid Revelator hash, cache, degree, threshold, "
                    "window or bandwidth setting");
         return false;
     }
@@ -110,10 +114,11 @@ bool riscv_revelator_realize(RISCVCPU *cpu, Error **errp)
         return false;
     }
     r->ram = ms->ram;
+    r->hash = cfg.hash;
     r->arrive_first = cpu->revelator_arrive_first;
     r->model = revelator_model_new(&cfg, log_request, env);
     env->revelator = r;
-    trace_riscv_revelator_config(env->mhartid, cfg.l1_entries,
+    trace_riscv_revelator_config(env->mhartid, cfg.hash, cfg.l1_entries,
                                  cfg.l2_entries, cfg.degree, cfg.threshold,
                                  cfg.window, cfg.bandwidth, r->arrive_first);
 
@@ -220,6 +225,8 @@ uint64_t riscv_revelator_csr_read(CPURISCVState *env, int csr)
         return s->mm_id;
     case CSR_REVELATOR_SATP:
         return s->satp;
+    case CSR_REVELATOR_HASH:
+        return s->hash;
     case CSR_REVELATOR_TIER1 ... CSR_REVELATOR_TIER3:
         return r->staged_counts.tier[csr - CSR_REVELATOR_TIER1];
     case CSR_REVELATOR_FALLBACK:
@@ -242,7 +249,8 @@ static void command(CPURISCVState *env, RISCVRevelator *r, uint64_t value)
     case REVELATOR_CMD_BIND:
         disable(env, r);
         root_pa = get_field(s->satp, SATP64_PPN) << REVELATOR_PAGE_SHIFT;
-        if (!valid_satp(env, s->satp) ||
+        if (s->hash != r->hash ||
+            !valid_satp(env, s->satp) ||
             root_pa < REVELATOR_RAM_BASE ||
             root_pa >= REVELATOR_RAM_BASE + REVELATOR_RAM_SIZE ||
             !is_board_ram(r, REVELATOR_RAM_BASE, REVELATOR_RAM_SIZE)) {
@@ -253,13 +261,13 @@ static void command(CPURISCVState *env, RISCVRevelator *r, uint64_t value)
         r->generation++;
         revelator_model_set_counts(r->model, counts, true);
         trace_riscv_revelator_bind(env->mhartid, r->generation, s->satp,
-                                   s->mm_id, counts->tier[0],
+                                   s->hash, s->mm_id, counts->tier[0],
                                    counts->tier[1], counts->tier[2],
                                    counts->fallback);
         break;
     case REVELATOR_CMD_UPDATE:
-        if (r->bound && valid_satp(env, s->satp) &&
-            s->satp == r->active.satp && s->mm_id == r->active.mm_id) {
+        if (r->bound && valid_satp(env, s->satp) && s->satp == r->active.satp &&
+            s->mm_id == r->active.mm_id && s->hash == r->active.hash) {
             revelator_model_set_counts(r->model, counts, false);
             trace_riscv_revelator_update(env->mhartid, r->generation, s->mm_id,
                                          counts->tier[0], counts->tier[1],
@@ -286,6 +294,9 @@ void riscv_revelator_csr_write(CPURISCVState *env, int csr, uint64_t value)
         break;
     case CSR_REVELATOR_SATP:
         s->satp = value;
+        break;
+    case CSR_REVELATOR_HASH:
+        s->hash = value;
         break;
     case CSR_REVELATOR_TIER1 ... CSR_REVELATOR_TIER3:
         r->staged_counts.tier[csr - CSR_REVELATOR_TIER1] = value;

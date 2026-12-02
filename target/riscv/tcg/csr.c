@@ -36,6 +36,9 @@
 #include "target/riscv/tcg/debug.h"
 #include "target/riscv/tcg/revelator.h"
 #endif
+#ifndef CSR_REVELATOR_HASH
+#define CSR_REVELATOR_HASH 0x5c8
+#endif
 
 
 /* CSR function table public API */
@@ -6279,6 +6282,8 @@ riscv_csr_operations csr_ops[CSR_TABLE_SIZE] = {
     [CSR_REVELATOR_SECRET] = { "revelator_secret", revelator,
                                read_revelator, write_revelator },
     [CSR_REVELATOR_SATP] = { "revelator_satp", revelator,
+                             read_revelator, write_revelator },
+    [CSR_REVELATOR_HASH] = { "revelator_hash", revelator,
                              read_revelator, write_revelator },
     [CSR_REVELATOR_TIER1] = { "revelator_tier1", revelator,
                               read_revelator, write_revelator },
