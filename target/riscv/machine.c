@@ -25,6 +25,9 @@
 #include "exec/icount.h"
 #include "target/riscv/tcg/debug.h"
 #include "hw/riscv/machines-qom.h"
+#ifdef CONFIG_TCG
+#include "target/riscv/tcg/revelator.h"
+#endif
 
 static bool pmp_needed(void *opaque)
 {
@@ -265,6 +268,19 @@ static const VMStateDescription vmstate_debug = {
     }
 };
 
+#ifdef CONFIG_TCG
+static int riscv_cpu_pre_load(void *opaque)
+{
+    RISCVCPU *cpu = opaque;
+
+    if (riscv_revelator_enabled(&cpu->env)) {
+        error_report("The Revelator model does not support CPU state restore");
+        return -EINVAL;
+    }
+    return 0;
+}
+#endif
+
 static int riscv_cpu_post_load(void *opaque, int version_id)
 {
     RISCVCPU *cpu = opaque;
@@ -459,6 +475,9 @@ const VMStateDescription vmstate_riscv_cpu = {
     .name = "cpu",
     .version_id = 11,
     .minimum_version_id = 11,
+#ifdef CONFIG_TCG
+    .pre_load = riscv_cpu_pre_load,
+#endif
     .post_load = riscv_cpu_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT64_ARRAY(env.gpr, RISCVCPU, 32),

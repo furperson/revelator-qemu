@@ -55,7 +55,8 @@ static const MemMapEntry xiangshan_kmh_memmap[] = {
     [XIANGSHAN_KMH_DRAM] =         { 0x80000000,           0x0 },
 };
 
-static DeviceState *xiangshan_kmh_create_aia(uint32_t num_harts)
+static DeviceState *xiangshan_kmh_create_aia(uint32_t num_harts,
+                                              unsigned int guest_bits)
 {
     int i;
     const MemMapEntry *memmap = xiangshan_kmh_memmap;
@@ -73,8 +74,8 @@ static DeviceState *xiangshan_kmh_create_aia(uint32_t num_harts)
     addr = memmap[XIANGSHAN_KMH_IMSIC_S].base;
     for (i = 0; i < num_harts; i++) {
         riscv_imsic_create(addr +
-                           i * IMSIC_HART_SIZE(XIANGSHAN_KMH_IMSIC_GUEST_BITS),
-                           i, false, 1 + XIANGSHAN_KMH_IMSIC_GUEST_BITS,
+                           i * IMSIC_HART_SIZE(guest_bits),
+                           i, false, 1U << guest_bits,
                            XIANGSHAN_KMH_IMSIC_NUM_IDS);
     }
 
@@ -100,6 +101,7 @@ static void xiangshan_kmh_soc_realize(DeviceState *dev, Error **errp)
     const MemMapEntry *memmap = xiangshan_kmh_memmap;
     MemoryRegion *system_memory = get_system_memory();
     uint32_t num_harts = ms->smp.cpus;
+    unsigned int guest_bits;
 
     qdev_prop_set_uint32(DEVICE(&s->cpus), "num-harts", num_harts);
     qdev_prop_set_uint32(DEVICE(&s->cpus), "hartid-base", 0);
@@ -108,7 +110,9 @@ static void xiangshan_kmh_soc_realize(DeviceState *dev, Error **errp)
     sysbus_realize(SYS_BUS_DEVICE(&s->cpus), &error_fatal);
 
     /* AIA */
-    s->irqchip = xiangshan_kmh_create_aia(num_harts);
+    guest_bits = riscv_has_ext(&s->cpus.harts[0].env, RVH) ?
+                 XIANGSHAN_KMH_IMSIC_GUEST_BITS : 0;
+    s->irqchip = xiangshan_kmh_create_aia(num_harts, guest_bits);
 
     /* UART */
     serial_mm_init(system_memory, memmap[XIANGSHAN_KMH_UART0].base, 2,

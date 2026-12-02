@@ -21,6 +21,13 @@
 
 #define CPU_TLB_ENTRY_BITS (HOST_LONG_BITS == 32 ? 4 : 5)
 
+/*
+ * Fix the number of MMU modes across all targets.
+ * The current maximum is used by ARM.
+ */
+#define NB_MMU_MODES 22
+typedef uint32_t MMUIdxMap;
+
 /* Minimalized TLB entry for use by TCG fast path. */
 typedef union CPUTLBEntry {
     struct {

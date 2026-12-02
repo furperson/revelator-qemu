@@ -25,6 +25,7 @@
 #include "pmu.h"
 #include "exec/cputlb.h"
 #include "exec/page-protection.h"
+#include "exec/tlb-flags.h"
 #include "exec/target_page.h"
 #include "system/memory.h"
 #include "instmap.h"
@@ -36,6 +37,10 @@
 #include "exec/icount.h"
 #include "cpu_bits.h"
 #include "target/riscv/tcg/debug.h"
+#ifndef CONFIG_USER_ONLY
+#include "revelator.h"
+#include "tcg-cpu.h"
+#endif
 #include "pmp.h"
 #include "qemu/plugin.h"
 
@@ -1003,13 +1008,16 @@ static bool check_svukte_addr(CPURISCVState *env, vaddr addr)
  *               Second stage is used for hypervisor guest translation
  * @two_stage: Are we going to perform two stage translation
  * @is_debug: Is this access from a debugger or the monitor?
+ * @is_probe: Is this a nonfaulting access check?
+ * @leaf_out: Optional leaf PTE metadata, valid only on a translated success.
  */
 static int get_physical_address(CPURISCVState *env, hwaddr *physical,
                                 int *ret_prot, vaddr addr,
                                 hwaddr *fault_pte_addr,
                                 int access_type, int mmu_idx,
                                 bool first_stage, bool two_stage,
-                                bool is_debug, bool is_probe)
+                                bool is_debug, bool is_probe,
+                                struct CPUTLBRISCVLeaf *leaf_out)
 {
     /*
      * NOTE: the env->pc value visible here will not be
@@ -1166,7 +1174,7 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             int vbase_ret = get_physical_address(env, &vbase, &vbase_prot,
                                                  base, NULL, MMU_DATA_LOAD,
                                                  MMUIdx_U, false, true,
-                                                 is_debug, false);
+                                                 is_debug, false, NULL);
 
             if (vbase_ret != TRANSLATE_SUCCESS) {
                 if (fault_pte_addr) {
@@ -1501,6 +1509,14 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
     }
     *ret_prot = prot;
 
+    if (leaf_out) {
+        *leaf_out = (struct CPUTLBRISCVLeaf) {
+            .pte_addr = pte_addr,
+            .shift = PGSHIFT + ptshift + napot_bits,
+            .data_uncached = (pte & PTE_PBMT) != 0,
+        };
+    }
+
     return TRANSLATE_SUCCESS;
 }
 
@@ -1558,13 +1574,13 @@ bool riscv_cpu_translate_for_debug(CPUState *cs, vaddr addr,
     int mmu_idx = riscv_env_mmu_index(&cpu->env, false);
 
     if (get_physical_address(env, &phys_addr, &prot, addr, NULL, 0, mmu_idx,
-                             true, env->virt_enabled, true, false)) {
+                             true, env->virt_enabled, true, false, NULL)) {
         return false;
     }
 
     if (env->virt_enabled) {
         if (get_physical_address(env, &phys_addr, &prot, phys_addr, NULL,
-                                 0, MMUIdx_U, false, true, true, false)) {
+                                 0, MMUIdx_U, false, true, true, false, NULL)) {
             return false;
         }
     }
@@ -1655,9 +1671,10 @@ static void pmu_tlb_fill_incr_ctr(RISCVCPU *cpu, MMUAccessType access_type)
     riscv_pmu_incr_ctr(cpu, pmu_event_type);
 }
 
-bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
-                        MMUAccessType access_type, int mmu_idx,
-                        bool probe, uintptr_t retaddr)
+static bool riscv_tlb_fill(CPUState *cs, vaddr address, int size,
+                           MMUAccessType access_type, int mmu_idx,
+                           bool probe, bool demand, bool atomic,
+                           uintptr_t retaddr)
 {
     RISCVCPU *cpu = RISCV_CPU(cs);
     CPURISCVState *env = &cpu->env;
@@ -1672,6 +1689,9 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
     privilege_mode_t mode = mmuidx_priv(mmu_idx);
     /* default TLB page size */
     hwaddr tlb_size = TARGET_PAGE_SIZE;
+    struct CPUTLBRISCVLeaf leaf = { 0 };
+    bool observe = false;
+    uint64_t walk_id = 0;
 
     env->guest_phys_fault_addr = 0;
 
@@ -1683,7 +1703,7 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
         /* Two stage lookup */
         ret = get_physical_address(env, &pa, &prot, address,
                                    &env->guest_phys_fault_addr, access_type,
-                                   mmu_idx, true, true, false, probe);
+                                   mmu_idx, true, true, false, probe, NULL);
         /*
          * A G-stage exception may be triggered during two state lookup.
          * And the env->guest_phys_fault_addr has already been set in
@@ -1705,7 +1725,7 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
 
             ret = get_physical_address(env, &pa, &prot2, im_address, NULL,
                                        access_type, MMUIdx_U, false, true,
-                                       false, probe);
+                                       false, probe, NULL);
 
             qemu_log_mask(CPU_LOG_MMU,
                           "%s 2nd-stage address=%" VADDR_PRIx
@@ -1741,9 +1761,22 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
         }
     } else {
         /* Single stage lookup */
+        /*
+         * A fetch or permission probe can populate an entry later used by
+         * data demand. Save the leaf for such a fill, but open events only
+         * for real accesses, before the walk can reveal a PA.
+         */
+        observe = mode == PRV_U && riscv_revelator_enabled(env) &&
+                  riscv_cpu_cfg(env)->mmu && riscv_cpu_sxl(env) == MXL_RV64 &&
+                  get_field((uint64_t)env->satp, SATP64_MODE) == VM_1_10_SV48;
+        if (observe && demand) {
+            walk_id = riscv_revelator_begin(env, address,
+                                            atomic ? MMU_DATA_STORE :
+                                            access_type, true);
+        }
         ret = get_physical_address(env, &pa, &prot, address, NULL,
                                    access_type, mmu_idx, true, false, false,
-                                   probe);
+                                   probe, observe ? &leaf : NULL);
 
         qemu_log_mask(CPU_LOG_MMU,
                       "%s address=%" VADDR_PRIx " ret %d physical "
@@ -1764,13 +1797,38 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
         }
     }
 
+    if (walk_id) {
+        /* The generic atomic path performs the remaining read check. */
+        if (ret == TRANSLATE_SUCCESS && (!atomic || (prot & PAGE_READ))) {
+            riscv_revelator_resolve(env, walk_id, true,
+                                    leaf.data_uncached ? HWADDR_MAX : pa,
+                                    leaf.shift == PGSHIFT, leaf.pte_addr,
+                                    leaf.shift);
+        } else {
+            riscv_revelator_resolve(env, walk_id, false, 0, false, 0, 0);
+        }
+    }
+
     if (ret == TRANSLATE_PMP_FAIL || ret == TRANSLATE_PMA_FAIL) {
         pmp_pma_violation = true;
     }
 
     if (ret == TRANSLATE_SUCCESS) {
-        tlb_set_page(cs, address & ~(tlb_size - 1), pa & ~(tlb_size - 1),
-                     prot, mmu_idx, tlb_size);
+        if (observe) {
+            CPUTLBEntryFull full = {
+                .phys_addr = pa & ~(tlb_size - 1),
+                .attrs = MEMTXATTRS_UNSPECIFIED,
+                .prot = prot,
+                .lg_page_size = ctz64(tlb_size),
+                .tlb_fill_flags = TLB_OBSERVE,
+                .extra.riscv = leaf,
+            };
+
+            tlb_set_page_full(cs, mmu_idx, address & ~(tlb_size - 1), &full);
+        } else {
+            tlb_set_page(cs, address & ~(tlb_size - 1), pa & ~(tlb_size - 1),
+                         prot, mmu_idx, tlb_size);
+        }
         return true;
     } else if (probe) {
         return false;
@@ -1799,6 +1857,22 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
     }
 
     return true;
+}
+
+bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+                        MMUAccessType access_type, int mmu_idx,
+                        bool probe, uintptr_t retaddr)
+{
+    return riscv_tlb_fill(cs, address, size, access_type, mmu_idx,
+                          probe, false, false, retaddr);
+}
+
+void riscv_cpu_tlb_fill_demand(CPUState *cs, vaddr address, int size,
+                               MMUAccessType access_type, int mmu_idx,
+                               bool atomic, uintptr_t retaddr)
+{
+    riscv_tlb_fill(cs, address, size, access_type, mmu_idx,
+                   false, true, atomic, retaddr);
 }
 
 static target_ulong riscv_transformed_insn(CPURISCVState *env,

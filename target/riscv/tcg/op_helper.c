@@ -237,10 +237,14 @@ void helper_cbo_zero(CPURISCVState *env, target_ulong address)
     address &= ~(cbozlen - 1);
 
     /*
-     * cbo.zero requires MMU_DATA_STORE access. Do a probe_write()
-     * to raise any exceptions, including PMP.
+     * cbo.zero performs a demand store through the returned host pointer.
+     * The lookup raises the same access exceptions as probe_write().
      */
+#ifndef CONFIG_USER_ONLY
+    mem = probe_write_demand(env, address, cbozlen, mmu_idx, ra);
+#else
     mem = probe_write(env, address, cbozlen, mmu_idx, ra);
+#endif
 
     if (likely(mem)) {
         memset(mem, 0, cbozlen);

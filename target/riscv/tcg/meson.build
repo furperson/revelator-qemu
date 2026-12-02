@@ -25,5 +25,7 @@ riscv_system_ss.add(files(
   'mips_csr.c',
   'pmp.c',
   'pmu.c',
+  'revelator.c',
+  'revelator-model.c',
   'th_csr.c',
 ))

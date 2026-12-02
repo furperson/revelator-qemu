@@ -72,6 +72,16 @@ int probe_access_flags(CPUArchState *env, vaddr addr, int size,
 #ifndef CONFIG_USER_ONLY
 
 /**
+ * probe_write_demand:
+ *
+ * Like probe_write(), but the lookup is part of a demand store (e.g.
+ * a target helper writes the returned host address directly). Permission
+ * probes that do not carry out a data access must use probe_write().
+ */
+void *probe_write_demand(CPUArchState *env, vaddr addr, int size,
+                         int mmu_idx, uintptr_t retaddr);
+
+/**
  * probe_access_full:
  * Like probe_access_flags, except also return into @pfull.
  *

@@ -19,6 +19,7 @@
 #include "exec/memattrs.h"
 #include "exec/memop.h"
 #include "exec/mmu-access-type.h"
+#include "exec/tlb-common.h"
 #include "exec/vaddr.h"
 #include "accel/tcg/tb-cpu-state.h"
 #include "tcg/tcg-mo.h"
@@ -226,6 +227,32 @@ struct TCGCPUOps {
     bool (*tlb_fill)(CPUState *cpu, vaddr address, int size,
                      MMUAccessType access_type, int mmu_idx,
                      bool probe, uintptr_t retaddr);
+    /**
+     * @tlb_fill_demand: Optional demand-only variant of the legacy @tlb_fill.
+     *
+     * Used by a data access, never by a probe or instruction fetch.
+     * @atomic is true for read-modify-write, which also needs read permission.
+     * The hook must install the entry on success and raise on failure, just as
+     * @tlb_fill would with probe=false.
+     */
+    void (*tlb_fill_demand)(CPUState *cpu, vaddr addr, int size,
+                            MMUAccessType access_type, int mmu_idx,
+                            bool atomic, uintptr_t retaddr);
+    /**
+     * @tlb_observe_hit: Observe a data translation satisfied by a cached entry.
+     *
+     * TLB_OBSERVE on a data comparator routes the access to the existing
+     * slow path. The hook runs before the access and only on a demand hit.
+     */
+    void (*tlb_observe_hit)(CPUState *cpu, vaddr addr, MMUAccessType access_type,
+                            const CPUTLBEntryFull *full);
+    /**
+     * @tlb_observe_flush: Observe invalidation on the affected vCPU.
+     *
+     * Called for full, page and range invalidations of @idxmap, including
+     * remote work and when the software TLB had nothing to flush.
+     */
+    void (*tlb_observe_flush)(CPUState *cpu, MMUIdxMap idxmap);
     /**
      * @pointer_wrap:
      *
