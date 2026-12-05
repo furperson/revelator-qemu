@@ -11,7 +11,6 @@
 #include "qemu/bitops.h"
 #include "revelator.h"
 #include "csr.h"
-#include "revelator-model.h"
 #include "trace.h"
 
 typedef struct RevelatorIdentity {
@@ -331,22 +330,22 @@ static bool ordinary_line(void *opaque, uint64_t line, bool pte)
            is_board_ram(r, line, REVELATOR_LINE_SIZE);
 }
 
-uint64_t riscv_revelator_begin(CPURISCVState *env, vaddr va,
-                               MMUAccessType type, bool refill)
+RevelatorAccess riscv_revelator_begin(CPURISCVState *env, vaddr va,
+                                     MMUAccessType type, bool refill)
 {
     RISCVRevelator *r = env->revelator;
     RevelatorAccess access;
 
     if (!r || !r->bound || env->priv != PRV_U || env->xl != MXL_RV64 ||
         (type != MMU_DATA_LOAD && type != MMU_DATA_STORE)) {
-        return 0;
+        return (RevelatorAccess){ .level = REVELATOR_UNOBSERVED };
     }
     if (!valid_satp(env, r->active.satp)) {
         disable(env, r);
-        return 0;
+        return (RevelatorAccess){ .level = REVELATOR_UNOBSERVED };
     }
     if ((uint64_t)sextract64(va, 0, 48) != va) {
-        return 0;
+        return (RevelatorAccess){ .level = REVELATOR_UNOBSERVED };
     }
 
     access = revelator_model_begin(r->model, va, refill);
@@ -360,25 +359,29 @@ uint64_t riscv_revelator_begin(CPURISCVState *env, vaddr va,
             revelator_model_arrive(r->model, access.id);
         }
     }
-    return access.id;
+    return access;
 }
 
-void riscv_revelator_resolve(CPURISCVState *env, uint64_t id, bool ok,
-                             hwaddr data_pa, bool has_pte, hwaddr pte_pa,
-                             unsigned leaf_shift)
+void riscv_revelator_resolve(CPURISCVState *env, RevelatorAccess access,
+                            vaddr va, bool ok, hwaddr data_pa, bool has_pte,
+                            hwaddr pte_pa, unsigned leaf_shift)
 {
     RISCVRevelator *r = env->revelator;
 
-    if (!id || !r) {
+    if (access.level == REVELATOR_UNOBSERVED) {
         return;
     }
     has_pte = has_pte && leaf_shift == REVELATOR_PAGE_SHIFT;
     trace_riscv_revelator_resolve(env->mhartid, r->generation, r->active.mm_id,
-                                id, ok, data_pa, pte_pa, leaf_shift, has_pte);
-    revelator_model_resolve(r->model, id, ok, data_pa,
+                                revelator_vpn(va), access.id, ok, data_pa,
+                                pte_pa, leaf_shift, has_pte);
+    if (access.level) {
+        return;
+    }
+    revelator_model_resolve(r->model, access, va, ok, data_pa,
                            has_pte ? pte_pa : REVELATOR_INVALID_PA);
-    if (!r->arrive_first) {
-        revelator_model_arrive(r->model, id);
+    if (access.id && !r->arrive_first) {
+        revelator_model_arrive(r->model, access.id);
     }
     log_stats(env, r);
 }

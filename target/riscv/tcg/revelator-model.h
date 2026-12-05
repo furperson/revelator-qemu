@@ -10,6 +10,7 @@ enum {
     REVELATOR_REQUESTS = REVELATOR_PTE + 1,
     REVELATOR_WALKERS = 8,
     REVELATOR_TLB_MAX_ENTRIES = 1024,
+    REVELATOR_UNOBSERVED = 3, /* Not an access to the bound model. */
 };
 
 typedef struct RevelatorConfig {
@@ -77,8 +78,9 @@ void revelator_model_issue(RevelatorModel *model, RevelatorAccess access,
                            uint64_t mm_id, uint64_t secret,
                            RevelatorLineAllowed allowed, void *opaque);
 void revelator_model_arrive(RevelatorModel *model, uint64_t id);
-void revelator_model_resolve(RevelatorModel *model, uint64_t id, bool ok,
-                             uint64_t data_pa, uint64_t pte_pa);
+void revelator_model_resolve(RevelatorModel *model, RevelatorAccess access,
+                             uint64_t va, bool ok, uint64_t data_pa,
+                             uint64_t pte_pa);
 void revelator_model_flush(RevelatorModel *model);
 void revelator_model_reset(RevelatorModel *model);
 const RevelatorStats *revelator_model_stats(const RevelatorModel *model);

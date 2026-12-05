@@ -5,6 +5,7 @@
 #include "cpu.h"
 #include "exec/vaddr.h"
 #include "exec/mmu-access-type.h"
+#include "revelator-model.h"
 
 bool riscv_revelator_realize(RISCVCPU *cpu, Error **errp);
 void riscv_revelator_unrealize(CPURISCVState *env);
@@ -19,11 +20,11 @@ static inline bool riscv_revelator_enabled(CPURISCVState *env)
     return env->revelator != NULL;
 }
 
-uint64_t riscv_revelator_begin(CPURISCVState *env, vaddr va,
-                               MMUAccessType type, bool refill);
-void riscv_revelator_resolve(CPURISCVState *env, uint64_t id, bool ok,
-                             hwaddr data_pa, bool has_pte, hwaddr pte_pa,
-                             unsigned leaf_shift);
+RevelatorAccess riscv_revelator_begin(CPURISCVState *env, vaddr va,
+                                     MMUAccessType type, bool refill);
+void riscv_revelator_resolve(CPURISCVState *env, RevelatorAccess access,
+                            vaddr va, bool ok, hwaddr data_pa, bool has_pte,
+                            hwaddr pte_pa, unsigned leaf_shift);
 void riscv_revelator_flush(CPURISCVState *env);
 
 #endif

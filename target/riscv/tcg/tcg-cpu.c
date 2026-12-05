@@ -307,12 +307,12 @@ static void riscv_tlb_observe_hit(CPUState *cs, vaddr addr,
 {
     CPURISCVState *env = cpu_env(cs);
     const struct CPUTLBRISCVLeaf *leaf = &full->extra.riscv;
-    uint64_t id = riscv_revelator_begin(env, addr, type, false);
+    RevelatorAccess access = riscv_revelator_begin(env, addr, type, false);
 
-    if (id) {
+    if (access.level != REVELATOR_UNOBSERVED) {
         hwaddr pa = full->phys_addr | (addr & ~TARGET_PAGE_MASK);
 
-        riscv_revelator_resolve(env, id, true,
+        riscv_revelator_resolve(env, access, addr, true,
                                 leaf->data_uncached ? HWADDR_MAX : pa,
                                 leaf->shift == PGSHIFT, leaf->pte_addr,
                                 leaf->shift);

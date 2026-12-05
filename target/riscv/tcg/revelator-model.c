@@ -421,18 +421,23 @@ void revelator_model_arrive(RevelatorModel *model, uint64_t id)
     }
 }
 
-void revelator_model_resolve(RevelatorModel *model, uint64_t id, bool ok,
-                             uint64_t data_pa, uint64_t pte_pa)
+void revelator_model_resolve(RevelatorModel *model, RevelatorAccess access,
+                             uint64_t va, bool ok, uint64_t data_pa,
+                             uint64_t pte_pa)
 {
-    RevelatorWalk *walk = find_walk(model, id);
+    RevelatorWalk *walk;
     bool waiting = false;
     bool matched = false;
 
-    if (!walk || walk->resolved) {
+    if (access.level) {
+        return;
+    }
+    walk = find_walk(model, access.id);
+    if (access.id && (!walk || walk->resolved)) {
         return;
     }
     if (ok) {
-        uint64_t vpn = revelator_vpn(walk->va);
+        uint64_t vpn = revelator_vpn(va);
 
         for (unsigned level = 1; level <= 2; level++) {
             uint64_t *entry = tlb_entry(model, level, vpn);
@@ -443,6 +448,9 @@ void revelator_model_resolve(RevelatorModel *model, uint64_t id, bool ok,
         }
         confirm_existing_tag(model, data_pa);
         confirm_existing_tag(model, pte_pa);
+    }
+    if (!walk) {
+        return; /* Journal overflow drops speculation, not the translation. */
     }
 
     for (unsigned i = 0; i < REVELATOR_REQUESTS; i++) {

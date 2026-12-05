@@ -1691,7 +1691,7 @@ static bool riscv_tlb_fill(CPUState *cs, vaddr address, int size,
     hwaddr tlb_size = TARGET_PAGE_SIZE;
     struct CPUTLBRISCVLeaf leaf = { 0 };
     bool observe = false;
-    uint64_t walk_id = 0;
+    RevelatorAccess access = { .level = REVELATOR_UNOBSERVED };
 
     env->guest_phys_fault_addr = 0;
 
@@ -1770,9 +1770,9 @@ static bool riscv_tlb_fill(CPUState *cs, vaddr address, int size,
                   riscv_cpu_cfg(env)->mmu && riscv_cpu_sxl(env) == MXL_RV64 &&
                   get_field((uint64_t)env->satp, SATP64_MODE) == VM_1_10_SV48;
         if (observe && demand) {
-            walk_id = riscv_revelator_begin(env, address,
-                                            atomic ? MMU_DATA_STORE :
-                                            access_type, true);
+            access = riscv_revelator_begin(env, address,
+                                           atomic ? MMU_DATA_STORE :
+                                           access_type, true);
         }
         ret = get_physical_address(env, &pa, &prot, address, NULL,
                                    access_type, mmu_idx, true, false, false,
@@ -1797,15 +1797,15 @@ static bool riscv_tlb_fill(CPUState *cs, vaddr address, int size,
         }
     }
 
-    if (walk_id) {
+    if (access.level != REVELATOR_UNOBSERVED) {
         /* The generic atomic path performs the remaining read check. */
         if (ret == TRANSLATE_SUCCESS && (!atomic || (prot & PAGE_READ))) {
-            riscv_revelator_resolve(env, walk_id, true,
+            riscv_revelator_resolve(env, access, address, true,
                                     leaf.data_uncached ? HWADDR_MAX : pa,
                                     leaf.shift == PGSHIFT, leaf.pte_addr,
                                     leaf.shift);
         } else {
-            riscv_revelator_resolve(env, walk_id, false, 0, false, 0, 0);
+            riscv_revelator_resolve(env, access, address, false, 0, false, 0, 0);
         }
     }
 
