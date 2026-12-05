@@ -6,51 +6,79 @@ static const uint64_t va = UINT64_C(0x10000000000);
 
 static void test_hash(void)
 {
-    /* Reference: Abseil CityHash64WithSeed over three encoded LE64 words. */
+    /* Golden hash values from REVELATOR_ABI_V1.md (Abseil 20260817.0). */
     static const struct {
-        uint64_t x, id, secret;
-        uint64_t hash[3];
+        uint64_t key, id, secret;
+        uint64_t hashes[6];
     } vectors[] = {
-        { 0, 0, 0, { UINT64_C(0x06b61520a4800162),
-                     UINT64_C(0xd8b976a7c6e21e04),
-                     UINT64_C(0xb0c4450ca4e4f842) } },
-        { 0x10000000, 1, 2, { UINT64_C(0x5b4ef3d9f6cb63fd),
-                              UINT64_C(0x9b7d1453c8d0711a),
-                              UINT64_C(0x32615fd6de46db91) } },
-        { 0x80000, 1, 2, { UINT64_C(0xe258a957ab5c7ffb),
-                           UINT64_C(0x0d16d7949ea22ad2),
-                           UINT64_C(0xcbd601717a3ed867) } },
+        { 0, 0, 0,
+          { UINT64_C(0x06b61520a4800162), UINT64_C(0xd8b976a7c6e21e04),
+            UINT64_C(0xb0c4450ca4e4f842), UINT64_C(0xf9053285511ef33b),
+            UINT64_C(0x023a6bd761b22d88), UINT64_C(0x1af115367a14b0da) } },
+        { 0x10000000, 1, 2,
+          { UINT64_C(0x5b4ef3d9f6cb63fd), UINT64_C(0x9b7d1453c8d0711a),
+            UINT64_C(0x32615fd6de46db91), UINT64_C(0x43d30c7c5d60d28e),
+            UINT64_C(0x5b45eda87bbd3d5b), UINT64_C(0x3d3329acd7b2912f) } },
+        { 0x80000, 1, 2,
+          { UINT64_C(0xe258a957ab5c7ffb), UINT64_C(0x0d16d7949ea22ad2),
+            UINT64_C(0xcbd601717a3ed867), UINT64_C(0x95758c2670dd129d),
+            UINT64_C(0x741f68dc9f110b4b), UINT64_C(0x6e28e0536a77bf45) } },
+        { 0x80001, 1, 2,
+          { UINT64_C(0x0e9a22ffb3225002), UINT64_C(0x52d748d6fcab125f),
+            UINT64_C(0x29bbc853a00f32b8), UINT64_C(0x9afbeccc76768380),
+            UINT64_C(0x6c8e748804bdcd82), UINT64_C(0x9943c720762f9dff) } },
         { UINT64_C(0xfffffffff), UINT64_C(0x123456789abcdef0),
-          UINT64_C(0xfedcba9876543210), { UINT64_C(0xa0888cfc71c78784),
-                                          UINT64_C(0xdff18462edf3afff),
-                                          UINT64_C(0x69f81059d3c96787) } },
+          UINT64_C(0xfedcba9876543210),
+          { UINT64_C(0xa0888cfc71c78784), UINT64_C(0xdff18462edf3afff),
+            UINT64_C(0x69f81059d3c96787), UINT64_C(0x3263c4f20b134173),
+            UINT64_C(0x9e43dd8a6ec4c74d), UINT64_C(0x9c517ef4010221e2) } },
         { 0x7ffffff, UINT64_C(0x123456789abcdef0),
-          UINT64_C(0xfedcba9876543210), { UINT64_C(0x6672ceec955ab347),
-                                          UINT64_C(0x308558bf2437f9bf),
-                                          UINT64_C(0x26aae7943f162d18) } },
+          UINT64_C(0xfedcba9876543210),
+          { UINT64_C(0x6672ceec955ab347), UINT64_C(0x308558bf2437f9bf),
+            UINT64_C(0x26aae7943f162d18), UINT64_C(0xbb7198a8ce893077),
+            UINT64_C(0xa8c78813ffa9ebff), UINT64_C(0xf465cc8554d17cf9) } },
+    };
+    /* Sv48 address vectors from REVELATOR_ABI_V1.md. */
+    static const struct {
+        uint64_t va, id, secret, vpn;
+        uint64_t data[3], pte;
+    } addresses[] = {
+        { UINT64_C(0x0000010000000000), 1, 2, 0x10000000,
+          { 0xb63fd000, 0x8711a000, 0xedb91000 }, 0xc7ffb000 },
+        { UINT64_C(0x0000010000000fff), 1, 2, 0x10000000,
+          { 0xb63fdfff, 0x8711afff, 0xedb91fff }, 0xc7ffb000 },
+        { UINT64_C(0x00000100001fffff), 1, 2, 0x100001ff,
+          { 0xa0345fff, 0xfe011fff, 0xcfcadfff }, 0xc7ffbff8 },
+        { UINT64_C(0x0000010000200000), 1, 2, 0x10000200,
+          { 0xc7ef7000, 0xb2b89000, 0x86071000 }, 0xa5002000 },
+        { UINT64_C(0xffff800000000000), UINT64_C(0x123456789abcdef0),
+          UINT64_C(0xfedcba9876543210), UINT64_C(0x800000000),
+          { 0xd3b20000, 0xf5d5b000, 0xf348e000 }, 0x809ba000 },
+        { UINT64_C(0xffffffffffffffff), UINT64_C(0x123456789abcdef0),
+          UINT64_C(0xfedcba9876543210), UINT64_C(0xfffffffff),
+          { 0xf8784fff, 0xbaffffff, 0x96787fff }, 0xab347ff8 },
     };
 
     for (unsigned i = 0; i < ARRAY_SIZE(vectors); i++) {
-        for (unsigned j = 0; j < ARRAY_SIZE(vectors[i].hash); j++) {
-            g_assert_cmphex(revelator_hash24(vectors[i].x, vectors[i].id,
-                                             vectors[i].secret, j + 1),
-                            ==, vectors[i].hash[j]);
+        for (unsigned j = 0; j < ARRAY_SIZE(vectors[i].hashes); j++) {
+            g_assert_cmphex(revelator_hash24(vectors[i].key, vectors[i].id,
+                                            vectors[i].secret, j + 1),
+                            ==, vectors[i].hashes[j]);
         }
     }
-    g_assert_cmphex(revelator_data_pa(va, 1, 2, 1), ==, 0xb63fd000);
-    g_assert_cmphex(revelator_data_pa(va + 4095, 1, 2, 2), ==, 0x8711afff);
-    g_assert_cmphex(revelator_data_pa(va + 4095, 1, 2, 3), ==, 0xedb91fff);
-    g_assert_cmphex(revelator_pte_pa(va, 1, 2), ==, 0xc7ffb000);
-    g_assert_cmphex(revelator_pte_pa(va + 511 * 4096, 1, 2),
-                    ==, 0xc7ffbff8);
-    g_assert_cmphex(revelator_pte_pa(va + 512 * 4096, 1, 2) >> 12, !=,
-                    0xc7ffb);
-    g_assert_cmphex(revelator_vpn(UINT64_MAX), ==, UINT64_C(0xfffffffff));
-    g_assert_cmphex(revelator_data_pa(UINT64_MAX, vectors[3].id,
-                                      vectors[3].secret, 1), ==, 0xf8784fff);
-    g_assert_cmphex(revelator_pte_pa(UINT64_MAX, vectors[3].id,
-                                     vectors[3].secret), ==, 0xab347ff8);
 
+    for (unsigned i = 0; i < ARRAY_SIZE(addresses); i++) {
+        uint64_t addr = addresses[i].va;
+        uint64_t id = addresses[i].id;
+        uint64_t secret = addresses[i].secret;
+
+        g_assert_cmphex(revelator_vpn(addr), ==, addresses[i].vpn);
+        for (unsigned j = 0; j < ARRAY_SIZE(addresses[i].data); j++) {
+            g_assert_cmphex(revelator_data_pa(addr, id, secret, j + 1),
+                            ==, addresses[i].data[j]);
+        }
+        g_assert_cmphex(revelator_pte_pa(addr, id, secret), ==, addresses[i].pte);
+    }
 }
 
 static RevelatorConfig test_config(uint32_t bandwidth)
