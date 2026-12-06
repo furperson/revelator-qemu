@@ -597,6 +597,8 @@ struct ArchCPU {
     RISCVSATPModes satp_modes;
 #if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
     bool revelator_enabled;
+    bool revelator_issue_data;
+    bool revelator_issue_pte;
     bool revelator_arrive_first;
     uint32_t revelator_l1_entries;
     uint32_t revelator_l2_entries;

@@ -117,17 +117,25 @@ unsigned revelator_tier_mask(const RevelatorConfig *cfg,
 {
     unsigned mask = 0;
     unsigned bandwidth = cfg->bandwidth;
+    unsigned needed = cfg->window;
     Int128 minimum;
 
+    if (!cfg->issue_data || !bandwidth) {
+        return 0;
+    }
     if (cfg->degree) {
         return (1u << MIN(cfg->degree, bandwidth)) - 1;
     }
-    if (!bandwidth) {
-        return 0;
+    if (!cfg->threshold) {
+        return (1u << bandwidth) - 1;
     }
-    if (!(counts->tier[0] | counts->tier[1] | counts->tier[2] |
-          counts->fallback)) {
-        return 1; /* One data candidate before the first allocation sample. */
+    /* Match the gem5 placement gate: filter only after a full sample. */
+    needed -= MIN(needed, counts->fallback);
+    for (unsigned i = 0; i < REVELATOR_DATA_TIERS && needed; i++) {
+        needed -= MIN(needed, counts->tier[i]);
+    }
+    if (needed) {
+        return (1u << bandwidth) - 1;
     }
 
     /* Keep threshold comparisons exact even for four full-width counters. */
@@ -177,8 +185,6 @@ G_STATIC_ASSERT(REVELATOR_WALKERS * REVELATOR_REQUESTS <= 32);
 struct RevelatorModel {
     RevelatorConfig cfg;
     RevelatorStats stats;
-    RevelatorCounts counts;
-    uint32_t window_left;
     unsigned data_mask;
     uint64_t next_id;
     RevelatorRequestEvent event;
@@ -192,23 +198,21 @@ RevelatorModel *revelator_model_new(const RevelatorConfig *cfg,
                                     RevelatorRequestEvent event, void *opaque)
 {
     size_t entries = cfg->l1_entries + cfg->l2_entries;
+    const RevelatorCounts empty = { 0 };
     RevelatorModel *model = g_malloc0(sizeof(*model) +
                                       entries * sizeof(model->entries[0]));
 
     model->cfg = *cfg;
     model->event = event;
     model->opaque = opaque;
-    model->data_mask = revelator_tier_mask(cfg, &model->counts);
+    revelator_model_set_counts(model, &empty);
     return model;
 }
 
 void revelator_model_set_counts(RevelatorModel *model,
-                                const RevelatorCounts *counts, bool rebind)
+                                const RevelatorCounts *counts)
 {
-    model->counts = *counts;
-    if (rebind) {
-        model->window_left = 0;
-    }
+    model->data_mask = revelator_tier_mask(&model->cfg, counts);
 }
 
 /* The direct-mapped DTLBs track verified 4 KiB subpages, not permissions. */
@@ -221,7 +225,7 @@ static uint64_t *tlb_entry(RevelatorModel *model, unsigned level, uint64_t vpn)
 }
 
 RevelatorAccess revelator_model_begin(RevelatorModel *model, uint64_t va,
-                                      bool refill)
+                                      bool refill, bool allow_requests)
 {
     uint64_t vpn = revelator_vpn(va);
     uint64_t *l1 = tlb_entry(model, 1, vpn);
@@ -243,14 +247,13 @@ RevelatorAccess revelator_model_begin(RevelatorModel *model, uint64_t va,
     }
 
     model->stats.l2_misses++;
-    if (!model->cfg.degree && model->cfg.bandwidth) {
-        if (!model->window_left) {
-            model->data_mask = revelator_tier_mask(&model->cfg, &model->counts);
-            model->window_left = model->cfg.window;
-        }
-        model->window_left--;
+    if (!allow_requests) {
+        return access;
     }
     access.data_mask = model->data_mask;
+    if (!access.data_mask && !model->cfg.issue_pte) {
+        return access; /* Still resolve and fill the model TLB. */
+    }
 
     for (unsigned i = 0; i < REVELATOR_WALKERS; i++) {
         RevelatorWalk *walk = &model->walks[i];
@@ -313,14 +316,17 @@ void revelator_model_issue(RevelatorModel *model, RevelatorAccess access,
                            RevelatorLineAllowed allowed, void *opaque)
 {
     RevelatorWalk *walk = find_walk(model, access.id);
-    bool issued;
+    bool issued = false;
 
     if (!walk) {
         return;
     }
     /* The PTE rule is independent of data degree, confidence and bandwidth. */
-    issued = issue(model, walk, REVELATOR_PTE,
-                   revelator_pte_pa(walk->va, mm_id, secret), allowed, opaque);
+    if (model->cfg.issue_pte) {
+        issued = issue(model, walk, REVELATOR_PTE,
+                       revelator_pte_pa(walk->va, mm_id, secret),
+                       allowed, opaque);
+    }
     if (access.data_mask) {
         uint64_t unseeded = hash_seed0(revelator_vpn(walk->va), mm_id, secret);
         uint64_t offset = data_offset(walk->va);
@@ -523,10 +529,11 @@ void revelator_model_flush(RevelatorModel *model)
 
 void revelator_model_reset(RevelatorModel *model)
 {
+    const RevelatorCounts empty = { 0 };
+
     revelator_model_flush(model);
-    model->counts = (RevelatorCounts){ 0 };
+    revelator_model_set_counts(model, &empty);
     model->stats = (RevelatorStats){ 0 };
-    model->window_left = 0;
     /* Keep next_id monotonic across reset to reject delayed responses. */
 }
 

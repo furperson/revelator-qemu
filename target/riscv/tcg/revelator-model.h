@@ -18,8 +18,10 @@ typedef struct RevelatorConfig {
     uint32_t l2_entries;
     uint32_t degree;
     uint32_t threshold;
-    uint32_t window;
+    uint32_t window;    /* Minimum number of allocations for tier filtering. */
     uint32_t bandwidth;
+    bool issue_data;
+    bool issue_pte;
 } RevelatorConfig;
 
 
@@ -71,9 +73,9 @@ unsigned revelator_tier_mask(const RevelatorConfig *cfg,
 RevelatorModel *revelator_model_new(const RevelatorConfig *cfg,
                                     RevelatorRequestEvent event, void *opaque);
 void revelator_model_set_counts(RevelatorModel *model,
-                                const RevelatorCounts *counts, bool rebind);
+                                const RevelatorCounts *counts);
 RevelatorAccess revelator_model_begin(RevelatorModel *model, uint64_t va,
-                                      bool refill);
+                                      bool refill, bool allow_requests);
 void revelator_model_issue(RevelatorModel *model, RevelatorAccess access,
                            uint64_t mm_id, uint64_t secret,
                            RevelatorLineAllowed allowed, void *opaque);

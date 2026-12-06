@@ -85,6 +85,7 @@ static RevelatorConfig test_config(uint32_t bandwidth)
 {
     return (RevelatorConfig){
         .threshold = 20, .window = 2, .bandwidth = bandwidth,
+        .issue_data = true, .issue_pte = true,
     };
 }
 
@@ -95,7 +96,11 @@ static void test_filter(void)
     g_autofree RevelatorModel *model = revelator_model_new(&cfg, NULL, NULL);
     RevelatorAccess access;
 
-    g_assert_cmpuint(revelator_tier_mask(&cfg, &counts), ==, 1);
+    g_assert_cmpuint(revelator_tier_mask(&cfg, &counts), ==, 0b111);
+    counts.fallback = 1;
+    g_assert_cmpuint(revelator_tier_mask(&cfg, &counts), ==, 0b111);
+    counts.fallback = 2;
+    g_assert_cmpuint(revelator_tier_mask(&cfg, &counts), ==, 0);
     counts = (RevelatorCounts){ .tier = { 10, 25, 20 }, .fallback = 45 };
     g_assert_cmpuint(revelator_tier_mask(&cfg, &counts), ==, 0b110);
     cfg.bandwidth = 1;
@@ -114,14 +119,12 @@ static void test_filter(void)
     g_assert_cmpuint(revelator_tier_mask(&cfg, &counts), ==, 0b111);
 
     counts = (RevelatorCounts){ .tier = { 0, 25, 0 }, .fallback = 75 };
-    revelator_model_set_counts(model, &counts, true);
-    access = revelator_model_begin(model, va, false);
+    revelator_model_set_counts(model, &counts);
+    access = revelator_model_begin(model, va, false, true);
     g_assert_cmpuint(access.data_mask, ==, 0b010);
     counts = (RevelatorCounts){ .tier = { 0, 0, 100 } };
-    revelator_model_set_counts(model, &counts, false);
-    access = revelator_model_begin(model, va + 4096, false);
-    g_assert_cmpuint(access.data_mask, ==, 0b010);
-    access = revelator_model_begin(model, va + 8192, false);
+    revelator_model_set_counts(model, &counts);
+    access = revelator_model_begin(model, va + 4096, false, true);
     g_assert_cmpuint(access.data_mask, ==, 0b100);
     revelator_model_flush(model);
     g_assert_cmpuint(revelator_model_stats(model)->open, ==, 0);
@@ -173,8 +176,8 @@ static void test_bandwidth(void)
             revelator_model_new(&cfg, request_event, &events);
         RevelatorAccess access;
 
-        revelator_model_set_counts(model, &counts, true);
-        access = revelator_model_begin(model, va, false);
+        revelator_model_set_counts(model, &counts);
+        access = revelator_model_begin(model, va, false, true);
         revelator_model_issue(model, access, 1, 2, all_lines, NULL);
         g_assert_cmpuint(events.issue[0], ==, 0);
         g_assert_cmpuint(events.issue[1], ==, bandwidth >= 1);
@@ -182,6 +185,73 @@ static void test_bandwidth(void)
         g_assert_cmpuint(events.issue[REVELATOR_PTE], ==, 1);
         g_assert_cmphex(events.pa[REVELATOR_PTE], ==, 0xc7ffb000);
     }
+}
+
+static void test_request_modes(void)
+{
+    const uint64_t data = 0xb63fd000, pte = 0xc7ffb000;
+
+    for (unsigned mode = 0; mode < 4; mode++) {
+        RevelatorConfig cfg = test_config(3);
+        TestEvents events = { 0 };
+        RevelatorAccess first, second;
+        bool confirmed;
+
+        cfg.issue_data = (mode & 1) != 0;
+        cfg.issue_pte = (mode & 2) != 0;
+        cfg.l2_entries = 8;
+        cfg.degree = 1;
+        g_autofree RevelatorModel *model =
+            revelator_model_new(&cfg, request_event, &events);
+        const RevelatorStats *stats = revelator_model_stats(model);
+
+        first = revelator_model_begin(model, va, true, true);
+        g_assert_cmpuint(first.level, ==, 0);
+        g_assert_cmpuint(first.id != 0, ==, mode != 0);
+        revelator_model_issue(model, first, 1, 2, all_lines, NULL);
+        revelator_model_resolve(model, first, va, true, data, pte);
+        revelator_model_arrive(model, first.id);
+        g_assert_cmpuint(events.issue[0], ==, cfg.issue_data);
+        g_assert_cmpuint(events.issue[1], ==, 0);
+        g_assert_cmpuint(events.issue[2], ==, 0);
+        g_assert_cmpuint(events.issue[REVELATOR_PTE], ==, cfg.issue_pte);
+        g_assert_cmpuint(events.exact, ==, cfg.issue_data + cfg.issue_pte);
+        g_assert_cmpuint(revelator_model_tag(model, data, &confirmed),
+                         ==, cfg.issue_data);
+        g_assert_cmpuint(revelator_model_tag(model, pte, &confirmed),
+                         ==, cfg.issue_pte);
+        g_assert_cmpuint(stats->open, ==, 0);
+        g_assert_cmpuint(stats->issued_walks, ==, mode != 0);
+
+        second = revelator_model_begin(model, va, false, true);
+        g_assert_cmpuint(second.level, ==, 2);
+        g_assert_cmpuint(second.id, ==, 0);
+        g_assert_cmpuint(stats->l2_misses, ==, 1);
+        g_assert_cmpuint(stats->refills, ==, 1);
+    }
+}
+
+static void test_unsupported_profile(void)
+{
+    RevelatorConfig cfg = test_config(3);
+    TestEvents events = { 0 };
+
+    cfg.l2_entries = 8;
+    g_autofree RevelatorModel *model =
+        revelator_model_new(&cfg, request_event, &events);
+    RevelatorAccess access = revelator_model_begin(model, va, true, false);
+
+    g_assert_cmpuint(access.level, ==, 0);
+    g_assert_cmpuint(access.id, ==, 0);
+    revelator_model_issue(model, access, 1, 2, all_lines, NULL);
+    revelator_model_resolve(model, access, va, true, REVELATOR_INVALID_PA,
+                            REVELATOR_INVALID_PA);
+    for (unsigned slot = 0; slot < ARRAY_SIZE(events.issue); slot++) {
+        g_assert_cmpuint(events.issue[slot], ==, 0);
+    }
+    access = revelator_model_begin(model, va, false, false);
+    g_assert_cmpuint(access.level, ==, 2);
+    g_assert_cmpuint(revelator_model_stats(model)->open, ==, 0);
 }
 
 static void test_tlb(void)
@@ -194,30 +264,30 @@ static void test_tlb(void)
     g_autofree RevelatorModel *model = revelator_model_new(&cfg, NULL, NULL);
     const RevelatorStats *stats = revelator_model_stats(model);
 
-    access = revelator_model_begin(model, va, true);
+    access = revelator_model_begin(model, va, true, true);
     g_assert_cmpuint(access.level, ==, 0);
     revelator_model_resolve(model, access, va, true, REVELATOR_INVALID_PA,
                             REVELATOR_INVALID_PA);
-    access = revelator_model_begin(model, va + 4, true);
+    access = revelator_model_begin(model, va + 4, true, true);
     g_assert_cmpuint(access.level, ==, 1);
     g_assert_cmpuint(access.id, ==, 0);
-    access = revelator_model_begin(model, va + 4096, false);
+    access = revelator_model_begin(model, va + 4096, false, true);
     g_assert_cmpuint(access.level, ==, 0);
     revelator_model_resolve(model, access, va + 4096, true, REVELATOR_INVALID_PA,
                             REVELATOR_INVALID_PA);
-    access = revelator_model_begin(model, va, false);
+    access = revelator_model_begin(model, va, false, true);
     g_assert_cmpuint(access.level, ==, 2);
-    access = revelator_model_begin(model, va + 8192, false);
+    access = revelator_model_begin(model, va + 8192, false, true);
     g_assert_cmpuint(access.level, ==, 0);
     revelator_model_resolve(model, access, va + 8192, true, REVELATOR_INVALID_PA,
                             REVELATOR_INVALID_PA);
-    access = revelator_model_begin(model, va, false);
+    access = revelator_model_begin(model, va, false, true);
     g_assert_cmpuint(access.level, ==, 0);
     revelator_model_resolve(model, access, va, false, 0, 0);
-    access = revelator_model_begin(model, va, false);
+    access = revelator_model_begin(model, va, false, true);
     g_assert_cmpuint(access.level, ==, 0);
     revelator_model_flush(model);
-    access = revelator_model_begin(model, va + 4096, false);
+    access = revelator_model_begin(model, va + 4096, false, true);
     g_assert_cmpuint(access.level, ==, 0);
     g_assert_cmpuint(stats->l2_misses, ==, 6);
     g_assert_cmpuint(stats->refills, ==, 2);
@@ -233,7 +303,7 @@ static void test_order(gconstpointer data)
     const RevelatorStats *stats = revelator_model_stats(model);
     uint64_t data_pa = 0xb63fd000;
     uint64_t pte_pa = 0xc7ffb000;
-    RevelatorAccess access = revelator_model_begin(model, va, false);
+    RevelatorAccess access = revelator_model_begin(model, va, false, true);
     bool confirmed;
 
     revelator_model_issue(model, access, 1, 2, all_lines, NULL);
@@ -271,9 +341,9 @@ static void test_shared_tag(void)
     g_autofree RevelatorModel *model =
         revelator_model_new(&cfg, request_event, &events);
     const RevelatorStats *stats = revelator_model_stats(model);
-    RevelatorAccess first = revelator_model_begin(model, va, false);
-    RevelatorAccess second = revelator_model_begin(model, va + 4096, false);
-    RevelatorAccess third = revelator_model_begin(model, va + 8192, false);
+    RevelatorAccess first = revelator_model_begin(model, va, false, true);
+    RevelatorAccess second = revelator_model_begin(model, va + 4096, false, true);
+    RevelatorAccess third = revelator_model_begin(model, va + 8192, false, true);
     uint64_t line = 0xc7ffb000;
     bool confirmed;
 
@@ -297,7 +367,7 @@ static void test_shared_tag(void)
 
     revelator_model_flush(model);
     g_assert_false(revelator_model_tag(model, line, &confirmed));
-    first = revelator_model_begin(model, va, false);
+    first = revelator_model_begin(model, va, false, true);
     revelator_model_issue(model, first, 1, 2, pte_only, NULL);
     revelator_model_arrive(model, first.id);
     revelator_model_resolve(model, first, va, true, REVELATOR_INVALID_PA, line);
@@ -318,29 +388,29 @@ static void test_overflow_and_stale(void)
     bool confirmed;
 
     for (unsigned i = 0; i < ARRAY_SIZE(access); i++) {
-        access[i] = revelator_model_begin(model, va + i * 4096, false);
+        access[i] = revelator_model_begin(model, va + i * 4096, false, true);
         g_assert_cmpuint(access[i].id, !=, 0);
         revelator_model_issue(model, access[i], 1, 2, all_lines, NULL);
     }
-    extra = revelator_model_begin(model, va, true);
+    extra = revelator_model_begin(model, va, true, true);
     g_assert_cmpuint(extra.id, ==, 0);
     g_assert_cmpuint(extra.level, ==, 0);
     g_assert_cmpuint(stats->overflow, ==, 1);
     g_assert_cmpuint(stats->open, ==, REVELATOR_WALKERS);
     revelator_model_resolve(model, extra, va, false, 0, 0);
-    extra = revelator_model_begin(model, va, false);
+    extra = revelator_model_begin(model, va, false, true);
     g_assert_cmpuint(extra.level, ==, 0);
     g_assert_cmpuint(extra.id, ==, 0);
     revelator_model_resolve(model, extra, va, true, REVELATOR_INVALID_PA,
                             REVELATOR_INVALID_PA);
-    extra = revelator_model_begin(model, va, false);
+    extra = revelator_model_begin(model, va, false, true);
     g_assert_cmpuint(extra.level, ==, 1);
     g_assert_cmpuint(stats->open, ==, REVELATOR_WALKERS);
     revelator_model_flush(model);
     g_assert_cmpuint(stats->open, ==, 0);
     g_assert_cmpuint(stats->canceled, ==, REVELATOR_WALKERS);
     revelator_model_reset(model);
-    extra = revelator_model_begin(model, va, false);
+    extra = revelator_model_begin(model, va, false, true);
     g_assert_cmpuint(extra.id, >, access[REVELATOR_WALKERS - 1].id);
     revelator_model_issue(model, extra, 1, 2, all_lines, NULL);
     revelator_model_arrive(model, access[0].id);
@@ -359,6 +429,8 @@ int main(int argc, char **argv)
     g_test_add_func("/revelator/hash", test_hash);
     g_test_add_func("/revelator/filter", test_filter);
     g_test_add_func("/revelator/bandwidth", test_bandwidth);
+    g_test_add_func("/revelator/request-modes", test_request_modes);
+    g_test_add_func("/revelator/unsupported-profile", test_unsupported_profile);
     g_test_add_func("/revelator/tlb", test_tlb);
     g_test_add_data_func("/revelator/resolve-first", GINT_TO_POINTER(0),
                          test_order);

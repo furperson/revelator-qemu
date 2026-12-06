@@ -237,8 +237,8 @@ void helper_cbo_zero(CPURISCVState *env, target_ulong address)
     address &= ~(cbozlen - 1);
 
     /*
-     * cbo.zero performs a demand store through the returned host pointer.
-     * The lookup raises the same access exceptions as probe_write().
+     * Observe the direct RAM lookup, or its full-block translation fault.
+     * If no host pointer is available, only the fallback stores are demand.
      */
 #ifndef CONFIG_USER_ONLY
     mem = probe_write_demand(env, address, cbozlen, mmu_idx, ra);

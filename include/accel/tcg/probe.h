@@ -74,9 +74,10 @@ int probe_access_flags(CPUArchState *env, vaddr addr, int size,
 /**
  * probe_write_demand:
  *
- * Like probe_write(), but the lookup is part of a demand store (e.g.
- * a target helper writes the returned host address directly). Permission
- * probes that do not carry out a data access must use probe_write().
+ * Like probe_write(), but observe a demand store if translation fails or if
+ * a host pointer is returned for the caller to write directly. A successful
+ * lookup returning NULL is not itself a demand; the caller's fallback stores
+ * perform their own lookups. Use probe_write() for permission-only probes.
  */
 void *probe_write_demand(CPUArchState *env, vaddr addr, int size,
                          int mmu_idx, uintptr_t retaddr);

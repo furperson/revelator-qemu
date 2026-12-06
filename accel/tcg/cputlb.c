@@ -1245,7 +1245,7 @@ static inline bool tlb_hit(uint64_t tlb_addr, vaddr addr)
 typedef enum MMULookupOrigin {
     MMU_LOOKUP_INTERNAL,
     MMU_LOOKUP_DEMAND,
-    MMU_LOOKUP_ATOMIC,
+    MMU_LOOKUP_DEFER_SUCCESS,
 } MMULookupOrigin;
 
 /*
@@ -1274,7 +1274,7 @@ static bool tlb_fill_align(CPUState *cpu, vaddr addr, MMUAccessType type,
         }
         if (origin != MMU_LOOKUP_INTERNAL && ops->tlb_fill_demand) {
             ops->tlb_fill_demand(cpu, addr, size, type, mmu_idx,
-                                  origin == MMU_LOOKUP_ATOMIC, ra);
+                                  origin == MMU_LOOKUP_DEFER_SUCCESS, ra);
             return true;
         }
         if (ops->tlb_fill(cpu, addr, size, type, mmu_idx, probe, ra)) {
@@ -1390,7 +1390,7 @@ static int probe_access_internal(CPUState *cpu, vaddr addr,
                                  int mmu_idx, bool nonfault,
                                  void **phost, CPUTLBEntryFull **pfull,
                                  uintptr_t retaddr, bool check_mem_cbs,
-                                 bool demand)
+                                 MMULookupOrigin origin)
 {
     uintptr_t index = tlb_index(cpu, mmu_idx, addr);
     CPUTLBEntry *entry = tlb_entry(cpu, mmu_idx, addr);
@@ -1405,8 +1405,7 @@ static int probe_access_internal(CPUState *cpu, vaddr addr,
         if (!victim_tlb_hit(cpu, mmu_idx, index, access_type, page_addr)) {
             if (!tlb_fill_align(cpu, addr, access_type, mmu_idx,
                                 0, fault_size, nonfault,
-                                demand ? MMU_LOOKUP_DEMAND : MMU_LOOKUP_INTERNAL,
-                                retaddr)) {
+                                origin, retaddr)) {
                 /* Non-faulting page table read failed.  */
                 *phost = NULL;
                 *pfull = NULL;
@@ -1431,23 +1430,23 @@ static int probe_access_internal(CPUState *cpu, vaddr addr,
 
     *pfull = full = &cpu->neg.tlb.d[mmu_idx].fulltlb[index];
     flags |= full->slow_flags[access_type];
-    if (unlikely(flags & TLB_OBSERVE)) {
-        if (demand && !did_fill) {
-            cpu->cc->tcg_ops->tlb_observe_hit(cpu, addr, access_type, full);
-        }
-        flags &= ~TLB_OBSERVE;
-    }
 
     /* Fold all "mmio-like" bits into TLB_MMIO.  This is not RAM.  */
-    if (unlikely(flags & ~(TLB_WATCHPOINT | TLB_NOTDIRTY | TLB_CHECK_ALIGNED))
-        || (access_type != MMU_INST_FETCH && force_mmio)) {
+    if (unlikely(flags & ~(TLB_WATCHPOINT | TLB_NOTDIRTY | TLB_CHECK_ALIGNED |
+                           TLB_OBSERVE)) ||
+        (access_type != MMU_INST_FETCH && force_mmio)) {
         *phost = NULL;
         return TLB_MMIO;
     }
 
     /* Everything else is RAM. */
     *phost = (void *)((uintptr_t)addr + entry->addend);
-    return flags;
+    if (unlikely(flags & TLB_OBSERVE) && origin == MMU_LOOKUP_DEFER_SUCCESS &&
+        fault_size && *phost) {
+        cpu->cc->tcg_ops->tlb_observe_resolved(cpu, addr, access_type, full,
+                                              did_fill);
+    }
+    return flags & ~TLB_OBSERVE;
 }
 
 int probe_access_full(CPUArchState *env, vaddr addr, int size,
@@ -1457,7 +1456,7 @@ int probe_access_full(CPUArchState *env, vaddr addr, int size,
 {
     int flags = probe_access_internal(env_cpu(env), addr, size, access_type,
                                       mmu_idx, nonfault, phost, pfull, retaddr,
-                                      true, false);
+                                      true, MMU_LOOKUP_INTERNAL);
 
     /* Handle clean RAM pages.  */
     if (unlikely(flags & TLB_NOTDIRTY)) {
@@ -1482,7 +1481,7 @@ int probe_access_full_mmu(CPUArchState *env, vaddr addr, int size,
 
     int flags = probe_access_internal(env_cpu(env), addr, size, access_type,
                                       mmu_idx, true, phost, pfull, 0, false,
-                                      false);
+                                      MMU_LOOKUP_INTERNAL);
 
     /* Handle clean RAM pages.  */
     if (unlikely(flags & TLB_NOTDIRTY)) {
@@ -1505,7 +1504,7 @@ int probe_access_flags(CPUArchState *env, vaddr addr, int size,
 
     flags = probe_access_internal(env_cpu(env), addr, size, access_type,
                                   mmu_idx, nonfault, phost, &full, retaddr,
-                                  true, false);
+                                  true, MMU_LOOKUP_INTERNAL);
 
     /* Handle clean RAM pages. */
     if (unlikely(flags & TLB_NOTDIRTY)) {
@@ -1519,7 +1518,7 @@ int probe_access_flags(CPUArchState *env, vaddr addr, int size,
 
 static void *probe_access_prepare(CPUArchState *env, vaddr addr, int size,
                                   MMUAccessType access_type, int mmu_idx,
-                                  uintptr_t retaddr, bool demand)
+                                  uintptr_t retaddr, MMULookupOrigin origin)
 {
     CPUTLBEntryFull *full;
     void *host;
@@ -1529,7 +1528,7 @@ static void *probe_access_prepare(CPUArchState *env, vaddr addr, int size,
 
     flags = probe_access_internal(env_cpu(env), addr, size, access_type,
                                   mmu_idx, false, &host, &full, retaddr,
-                                  true, demand);
+                                  true, origin);
 
     /* Per the interface, size == 0 merely faults the access. */
     if (size == 0) {
@@ -1558,14 +1557,14 @@ void *probe_access(CPUArchState *env, vaddr addr, int size,
                    MMUAccessType access_type, int mmu_idx, uintptr_t retaddr)
 {
     return probe_access_prepare(env, addr, size, access_type, mmu_idx,
-                                retaddr, false);
+                                retaddr, MMU_LOOKUP_INTERNAL);
 }
 
 void *probe_write_demand(CPUArchState *env, vaddr addr, int size,
                          int mmu_idx, uintptr_t retaddr)
 {
     return probe_access_prepare(env, addr, size, MMU_DATA_STORE, mmu_idx,
-                                retaddr, true);
+                                retaddr, MMU_LOOKUP_DEFER_SUCCESS);
 }
 
 void *tlb_vaddr_to_host(CPUArchState *env, vaddr addr,
@@ -1576,7 +1575,8 @@ void *tlb_vaddr_to_host(CPUArchState *env, vaddr addr,
     int flags;
 
     flags = probe_access_internal(env_cpu(env), addr, 0, access_type,
-                                  mmu_idx, true, &host, &full, 0, false, false);
+                                  mmu_idx, true, &host, &full, 0, false,
+                                  MMU_LOOKUP_INTERNAL);
 
     /* No combination of flags are expected by the caller. */
     return flags ? NULL : host;
@@ -1600,7 +1600,7 @@ tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, vaddr addr,
 
     (void)probe_access_internal(env_cpu(env), addr, 1, MMU_INST_FETCH,
                                 cpu_mmu_index(env_cpu(env), true), false,
-                                hostp, &full, 0, false, false);
+                                hostp, &full, 0, false, MMU_LOOKUP_INTERNAL);
 
     p = *hostp;
     if (p == NULL) {
@@ -1731,7 +1731,8 @@ static bool mmu_lookup1(CPUState *cpu, MMULookupPageData *data, MemOp memop,
     }
     if (unlikely(flags & TLB_OBSERVE)) {
         if (!maybe_resized) {
-            cpu->cc->tcg_ops->tlb_observe_hit(cpu, addr, access_type, full);
+            cpu->cc->tcg_ops->tlb_observe_resolved(cpu, addr, access_type, full,
+                                                  false);
         }
         flags &= ~TLB_OBSERVE;
     }
@@ -1885,7 +1886,7 @@ static void *atomic_mmu_lookup(CPUState *cpu, vaddr addr, MemOpIdx oi,
         if (!victim_tlb_hit(cpu, mmu_idx, index, MMU_DATA_STORE,
                             addr & TARGET_PAGE_MASK)) {
             tlb_fill_align(cpu, addr, MMU_DATA_STORE, mmu_idx,
-                           mop, size, false, MMU_LOOKUP_ATOMIC, retaddr);
+                           mop, size, false, MMU_LOOKUP_DEFER_SUCCESS, retaddr);
             did_tlb_fill = true;
             index = tlb_index(cpu, mmu_idx, addr);
             tlbe = tlb_entry(cpu, mmu_idx, addr);
@@ -1901,8 +1902,7 @@ static void *atomic_mmu_lookup(CPUState *cpu, vaddr addr, MemOpIdx oi,
      */
     if (unlikely(tlbe->addr_read == -1)) {
         tlb_fill_align(cpu, addr, MMU_DATA_LOAD, mmu_idx,
-                       0, size, false, did_tlb_fill ?
-                       MMU_LOOKUP_INTERNAL : MMU_LOOKUP_ATOMIC, retaddr);
+                       0, size, false, MMU_LOOKUP_DEFER_SUCCESS, retaddr);
         /*
          * Since we don't support reads and writes to different
          * addresses, and we do have the proper page loaded for
@@ -1940,9 +1940,9 @@ static void *atomic_mmu_lookup(CPUState *cpu, vaddr addr, MemOpIdx oi,
            support this apart from stop-the-world.  */
         goto stop_the_world;
     }
-    if (unlikely(!did_tlb_fill &&
-                 (full->slow_flags[MMU_DATA_STORE] & TLB_OBSERVE))) {
-        cpu->cc->tcg_ops->tlb_observe_hit(cpu, addr, MMU_DATA_STORE, full);
+    if (unlikely(tlb_addr & TLB_OBSERVE)) {
+        cpu->cc->tcg_ops->tlb_observe_resolved(cpu, addr, MMU_DATA_STORE, full,
+                                              did_tlb_fill);
     }
 
     hostaddr = (void *)((uintptr_t)addr + tlbe->addend);

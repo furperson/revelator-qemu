@@ -230,22 +230,24 @@ struct TCGCPUOps {
     /**
      * @tlb_fill_demand: Optional demand-only variant of the legacy @tlb_fill.
      *
-     * Used by a data access, never by a probe or instruction fetch.
-     * @atomic is true for read-modify-write, which also needs read permission.
-     * The hook must install the entry on success and raise on failure, just as
-     * @tlb_fill would with probe=false.
+     * Used for data accesses, never for permission-only probes or fetches.
+     * When @defer_success is true, observe only a fault here: the caller
+     * reports the successful translation if it uses the resolved host pointer.
+     * Install the entry on success and raise on failure, as for @tlb_fill
+     * with probe=false.
      */
     void (*tlb_fill_demand)(CPUState *cpu, vaddr addr, int size,
                             MMUAccessType access_type, int mmu_idx,
-                            bool atomic, uintptr_t retaddr);
+                            bool defer_success, uintptr_t retaddr);
     /**
-     * @tlb_observe_hit: Observe a data translation satisfied by a cached entry.
+     * @tlb_observe_resolved: Observe a demand using a resolved TLB entry.
      *
-     * TLB_OBSERVE on a data comparator routes the access to the existing
-     * slow path. The hook runs before the access and only on a demand hit.
+     * TLB_OBSERVE routes data hits to the slow path. A caller that deferred
+     * success during refill may also report a new entry with @refill set.
      */
-    void (*tlb_observe_hit)(CPUState *cpu, vaddr addr, MMUAccessType access_type,
-                            const CPUTLBEntryFull *full);
+    void (*tlb_observe_resolved)(CPUState *cpu, vaddr addr,
+                                 MMUAccessType access_type,
+                                 const CPUTLBEntryFull *full, bool refill);
     /**
      * @tlb_observe_flush: Observe invalidation on the affected vCPU.
      *

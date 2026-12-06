@@ -2897,6 +2897,8 @@ static const Property riscv_cpu_properties[] = {
 #endif
 #if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
     DEFINE_PROP_BOOL("revelator", RISCVCPU, revelator_enabled, false),
+    DEFINE_PROP_BOOL("revelator-data", RISCVCPU, revelator_issue_data, true),
+    DEFINE_PROP_BOOL("revelator-pte", RISCVCPU, revelator_issue_pte, true),
     DEFINE_PROP_BOOL("revelator-arrive-first", RISCVCPU, revelator_arrive_first,
                      false),
     DEFINE_PROP_UINT32("revelator-l1-entries", RISCVCPU, revelator_l1_entries,

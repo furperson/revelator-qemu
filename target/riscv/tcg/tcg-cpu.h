@@ -31,7 +31,7 @@ extern const TCGCPUOps riscv_tcg_ops;
 #ifndef CONFIG_USER_ONLY
 void riscv_cpu_tlb_fill_demand(CPUState *cs, vaddr addr, int size,
                                MMUAccessType access_type, int mmu_idx,
-                               bool atomic, uintptr_t retaddr);
+                               bool defer_success, uintptr_t retaddr);
 #endif
 
 struct DisasContext;

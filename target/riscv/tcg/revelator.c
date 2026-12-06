@@ -69,6 +69,8 @@ bool riscv_revelator_realize(RISCVCPU *cpu, Error **errp)
         .threshold = cpu->revelator_threshold,
         .window = cpu->revelator_window,
         .bandwidth = cpu->revelator_bandwidth,
+        .issue_data = cpu->revelator_issue_data,
+        .issue_pte = cpu->revelator_issue_pte,
     };
 
     if (!tcg_enabled() ||
@@ -114,7 +116,8 @@ bool riscv_revelator_realize(RISCVCPU *cpu, Error **errp)
     env->revelator = r;
     trace_riscv_revelator_config(env->mhartid, cfg.l1_entries,
                                  cfg.l2_entries, cfg.degree, cfg.threshold,
-                                 cfg.window, cfg.bandwidth, r->arrive_first);
+                                 cfg.window, cfg.bandwidth, r->arrive_first,
+                                 cfg.issue_data, cfg.issue_pte);
 
     return true;
 }
@@ -241,7 +244,7 @@ static void command(CPURISCVState *env, RISCVRevelator *r, uint64_t value)
     case REVELATOR_CMD_BIND:
         disable(env, r);
         root_pa = get_field(s->satp, SATP64_PPN) << REVELATOR_PAGE_SHIFT;
-        if (!valid_satp(env, s->satp) ||
+        if (!s->mm_id || !valid_satp(env, s->satp) ||
             root_pa < REVELATOR_RAM_BASE ||
             root_pa >= REVELATOR_RAM_BASE + REVELATOR_RAM_SIZE ||
             !is_board_ram(r, REVELATOR_RAM_BASE, REVELATOR_RAM_SIZE)) {
@@ -250,7 +253,7 @@ static void command(CPURISCVState *env, RISCVRevelator *r, uint64_t value)
         r->active = *s;
         r->bound = true;
         r->generation++;
-        revelator_model_set_counts(r->model, counts, true);
+        revelator_model_set_counts(r->model, counts);
         trace_riscv_revelator_bind(env->mhartid, r->generation, s->satp,
                                    s->mm_id, counts->tier[0],
                                    counts->tier[1], counts->tier[2],
@@ -259,7 +262,7 @@ static void command(CPURISCVState *env, RISCVRevelator *r, uint64_t value)
     case REVELATOR_CMD_UPDATE:
         if (r->bound && valid_satp(env, s->satp) &&
             s->satp == r->active.satp && s->mm_id == r->active.mm_id) {
-            revelator_model_set_counts(r->model, counts, false);
+            revelator_model_set_counts(r->model, counts);
             trace_riscv_revelator_update(env->mhartid, r->generation, s->mm_id,
                                          counts->tier[0], counts->tier[1],
                                          counts->tier[2], counts->fallback);
@@ -320,14 +323,18 @@ static bool ordinary_line(void *opaque, uint64_t line, bool pte)
         break;
     }
 
-    /*
-     * Speculation models reads of physical RAM with normal PMA. The
-     * authoritative leaf's PBMT is not known at issue; the demand hook
-     * supplies no confirmable data PA for a cache-inhibited leaf.
-     */
     return pmp_hart_has_privs(env, line, REVELATOR_LINE_SIZE, PMP_READ,
                               &allowed, pte ? PRV_S : PRV_U) &&
            is_board_ram(r, line, REVELATOR_LINE_SIZE);
+}
+
+static bool requests_supported(const CPURISCVState *env)
+{
+    /*
+     * PBMTE permits an NC or I/O leaf, which is not known before translation.
+     * Keep observing demand but issue no candidates in this profile.
+     */
+    return !(env->menvcfg & MENVCFG_PBMTE);
 }
 
 RevelatorAccess riscv_revelator_begin(CPURISCVState *env, vaddr va,
@@ -348,7 +355,8 @@ RevelatorAccess riscv_revelator_begin(CPURISCVState *env, vaddr va,
         return (RevelatorAccess){ .level = REVELATOR_UNOBSERVED };
     }
 
-    access = revelator_model_begin(r->model, va, refill);
+    access = revelator_model_begin(r->model, va, refill,
+                                   requests_supported(env));
     trace_riscv_revelator_access(env->mhartid, r->generation, r->active.mm_id,
                                  revelator_vpn(va), access.level,
                                  !access.level, refill, access.id);
@@ -364,9 +372,12 @@ RevelatorAccess riscv_revelator_begin(CPURISCVState *env, vaddr va,
 
 void riscv_revelator_resolve(CPURISCVState *env, RevelatorAccess access,
                             vaddr va, bool ok, hwaddr data_pa, bool has_pte,
-                            hwaddr pte_pa, unsigned leaf_shift)
+                            hwaddr pte_pa, unsigned leaf_shift,
+                            bool can_compare_data)
 {
     RISCVRevelator *r = env->revelator;
+    bool comparable = requests_supported(env) &&
+                      leaf_shift == REVELATOR_PAGE_SHIFT;
 
     if (access.level == REVELATOR_UNOBSERVED) {
         return;
@@ -378,8 +389,11 @@ void riscv_revelator_resolve(CPURISCVState *env, RevelatorAccess access,
     if (access.level) {
         return;
     }
-    revelator_model_resolve(r->model, access, va, ok, data_pa,
-                           has_pte ? pte_pa : REVELATOR_INVALID_PA);
+    revelator_model_resolve(r->model, access, va, ok,
+                            comparable && can_compare_data ?
+                            data_pa : REVELATOR_INVALID_PA,
+                            comparable && has_pte ?
+                            pte_pa : REVELATOR_INVALID_PA);
     if (access.id && !r->arrive_first) {
         revelator_model_arrive(r->model, access.id);
     }

@@ -1479,6 +1479,9 @@ static int get_physical_address(CPURISCVState *env, hwaddr *physical,
             old_pte = be ? be64_to_cpu(old_pte) : le64_to_cpu(old_pte);
         }
         if (old_pte != pte) {
+            if (leaf_out) {
+                trace_riscv_revelator_ad_restart(env->mhartid, revelator_vpn(addr));
+            }
             goto restart;
         }
         pte = updated_pte;
@@ -1673,7 +1676,7 @@ static void pmu_tlb_fill_incr_ctr(RISCVCPU *cpu, MMUAccessType access_type)
 
 static bool riscv_tlb_fill(CPUState *cs, vaddr address, int size,
                            MMUAccessType access_type, int mmu_idx,
-                           bool probe, bool demand, bool atomic,
+                           bool probe, bool demand, bool defer_success,
                            uintptr_t retaddr)
 {
     RISCVCPU *cpu = RISCV_CPU(cs);
@@ -1764,15 +1767,14 @@ static bool riscv_tlb_fill(CPUState *cs, vaddr address, int size,
         /*
          * A fetch or permission probe can populate an entry later used by
          * data demand. Save the leaf for such a fill, but open events only
-         * for real accesses, before the walk can reveal a PA.
+         * for real accesses. Route-dependent successes are reported by the
+         * caller once it knows it will use the returned host pointer.
          */
         observe = mode == PRV_U && riscv_revelator_enabled(env) &&
                   riscv_cpu_cfg(env)->mmu && riscv_cpu_sxl(env) == MXL_RV64 &&
                   get_field((uint64_t)env->satp, SATP64_MODE) == VM_1_10_SV48;
-        if (observe && demand) {
-            access = riscv_revelator_begin(env, address,
-                                           atomic ? MMU_DATA_STORE :
-                                           access_type, true);
+        if (observe && demand && !defer_success) {
+            access = riscv_revelator_begin(env, address, access_type, true);
         }
         ret = get_physical_address(env, &pa, &prot, address, NULL,
                                    access_type, mmu_idx, true, false, false,
@@ -1797,15 +1799,18 @@ static bool riscv_tlb_fill(CPUState *cs, vaddr address, int size,
         }
     }
 
+    if (observe && demand && defer_success && ret != TRANSLATE_SUCCESS) {
+        access = riscv_revelator_begin(env, address, access_type, true);
+    }
+
     if (access.level != REVELATOR_UNOBSERVED) {
-        /* The generic atomic path performs the remaining read check. */
-        if (ret == TRANSLATE_SUCCESS && (!atomic || (prot & PAGE_READ))) {
-            riscv_revelator_resolve(env, access, address, true,
-                                    leaf.data_uncached ? HWADDR_MAX : pa,
+        if (ret == TRANSLATE_SUCCESS) {
+            riscv_revelator_resolve(env, access, address, true, pa,
                                     leaf.shift == PGSHIFT, leaf.pte_addr,
-                                    leaf.shift);
+                                    leaf.shift, !leaf.data_uncached);
         } else {
-            riscv_revelator_resolve(env, access, address, false, 0, false, 0, 0);
+            riscv_revelator_resolve(env, access, address, false, 0, false, 0, 0,
+                                    false);
         }
     }
 
@@ -1869,10 +1874,10 @@ bool riscv_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
 
 void riscv_cpu_tlb_fill_demand(CPUState *cs, vaddr address, int size,
                                MMUAccessType access_type, int mmu_idx,
-                               bool atomic, uintptr_t retaddr)
+                               bool defer_success, uintptr_t retaddr)
 {
     riscv_tlb_fill(cs, address, size, access_type, mmu_idx,
-                   false, true, atomic, retaddr);
+                   false, true, defer_success, retaddr);
 }
 
 static target_ulong riscv_transformed_insn(CPURISCVState *env,

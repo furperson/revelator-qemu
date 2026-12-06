@@ -24,7 +24,8 @@ RevelatorAccess riscv_revelator_begin(CPURISCVState *env, vaddr va,
                                      MMUAccessType type, bool refill);
 void riscv_revelator_resolve(CPURISCVState *env, RevelatorAccess access,
                             vaddr va, bool ok, hwaddr data_pa, bool has_pte,
-                            hwaddr pte_pa, unsigned leaf_shift);
+                            hwaddr pte_pa, unsigned leaf_shift,
+                            bool can_compare_data);
 void riscv_revelator_flush(CPURISCVState *env);
 
 #endif
