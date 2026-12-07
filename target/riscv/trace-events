@@ -1,5 +1,6 @@
 # cpu_helper.c
 riscv_trap(uint64_t hartid, bool async, uint64_t cause, uint64_t epc, uint64_t tval, const char *desc) "hart:%"PRId64", async:%d, cause:%"PRId64", epc:0x%"PRIx64", tval:0x%"PRIx64", desc=%s"
+riscv_revelator_ad_restart(uint64_t hart, uint64_t vpn) "hart=%" PRIu64 " vpn=0x%" PRIx64
 
 # pmp.c
 pmpcfg_csr_read(uint64_t mhartid, uint32_t reg_index, uint64_t val) "hart %" PRIu64 ": read reg%" PRIu32", val: 0x%" PRIx64
@@ -12,3 +13,13 @@ mseccfg_csr_write(uint64_t mhartid, uint64_t val) "hart %" PRIu64 ": write msecc
 
 # op_helper.c
 riscv_exception(uint32_t exception, const char *desc, uint64_t epc) "%u (%s) on epc 0x%"PRIx64""
+
+# revelator.c
+riscv_revelator_config(uint64_t hart, unsigned l1, unsigned l2, unsigned degree, unsigned threshold, unsigned window, unsigned bandwidth, bool arrive_first, bool issue_data, bool issue_pte) "hart=%" PRIu64 " l1=%u l2=%u degree=%u threshold=%u window=%u bandwidth=%u arrive_first=%d issue_data=%d issue_pte=%d replacement=direct_mapped permission_agnostic=1 line_size=64 walkers=8 private_l2_tags=64"
+riscv_revelator_bind(uint64_t hart, uint64_t generation, uint64_t satp, uint64_t mm_id, uint64_t tier1, uint64_t tier2, uint64_t tier3, uint64_t fallback) "hart=%" PRIu64 " generation=%" PRIu64 " satp=0x%" PRIx64 " mm_id=%" PRIu64 " tier1=%" PRIu64 " tier2=%" PRIu64 " tier3=%" PRIu64 " fallback=%" PRIu64
+riscv_revelator_update(uint64_t hart, uint64_t generation, uint64_t mm_id, uint64_t tier1, uint64_t tier2, uint64_t tier3, uint64_t fallback) "hart=%" PRIu64 " generation=%" PRIu64 " mm_id=%" PRIu64 " tier1=%" PRIu64 " tier2=%" PRIu64 " tier3=%" PRIu64 " fallback=%" PRIu64
+riscv_revelator_access(uint64_t hart, uint64_t generation, uint64_t mm_id, uint64_t vpn, unsigned level, bool model_l2_miss, bool tcg_refill, uint64_t id) "hart=%" PRIu64 " generation=%" PRIu64 " mm_id=%" PRIu64 " vpn=0x%" PRIx64 " tlb_level=%u model_l2_miss=%d tcg_refill=%d walk_id=%" PRIu64
+riscv_revelator_request(uint64_t hart, uint64_t generation, uint64_t mm_id, uint64_t id, unsigned slot, uint64_t pa, uint64_t line, const char *action, bool exact, bool line_match) "hart=%" PRIu64 " generation=%" PRIu64 " mm_id=%" PRIu64 " walk_id=%" PRIu64 " slot=%u pa=0x%" PRIx64 " line=0x%" PRIx64 " action=%s exact=%d line_match=%d"
+riscv_revelator_resolve(uint64_t hart, uint64_t generation, uint64_t mm_id, uint64_t vpn, uint64_t id, bool ok, uint64_t data_pa, uint64_t pte_pa, unsigned leaf_shift, bool can_compare_pte) "hart=%" PRIu64 " generation=%" PRIu64 " mm_id=%" PRIu64 " vpn=0x%" PRIx64 " walk_id=%" PRIu64 " ok=%d data_pa=0x%" PRIx64 " pte_pa=0x%" PRIx64 " leaf_shift=%u can_compare_pte=%d"
+riscv_revelator_flush(uint64_t hart, uint64_t generation, uint64_t mm_id) "hart=%" PRIu64 " generation=%" PRIu64 " mm_id=%" PRIu64
+riscv_revelator_stats(uint64_t hart, uint64_t misses, uint64_t refills, uint64_t issued, uint64_t matched, uint64_t cancel, uint64_t invalidate, uint64_t overflow, unsigned open) "hart=%" PRIu64 " model_l2_miss=%" PRIu64 " tcg_refill=%" PRIu64 " issued_walks=%" PRIu64 " matched_walks=%" PRIu64 " cancel=%" PRIu64 " invalidate=%" PRIu64 " overflow=%" PRIu64 " open=%u"

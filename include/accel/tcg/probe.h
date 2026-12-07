@@ -72,6 +72,17 @@ int probe_access_flags(CPUArchState *env, vaddr addr, int size,
 #ifndef CONFIG_USER_ONLY
 
 /**
+ * probe_write_demand:
+ *
+ * Like probe_write(), but observe a demand store if translation fails or if
+ * a host pointer is returned for the caller to write directly. A successful
+ * lookup returning NULL is not itself a demand; the caller's fallback stores
+ * perform their own lookups. Use probe_write() for permission-only probes.
+ */
+void *probe_write_demand(CPUArchState *env, vaddr addr, int size,
+                         int mmu_idx, uintptr_t retaddr);
+
+/**
  * probe_access_full:
  * Like probe_access_flags, except also return into @pfull.
  *

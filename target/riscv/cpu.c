@@ -42,6 +42,9 @@
 #if !defined(CONFIG_USER_ONLY)
 #include "target/riscv/tcg/debug.h"
 #endif
+#if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
+#include "target/riscv/tcg/revelator.h"
+#endif
 
 /* RISC-V CPU definitions */
 static const char riscv_single_letter_exts[] = "IEMAFDQCBPVH";
@@ -1020,6 +1023,8 @@ static void riscv_cpu_reset_hold(Object *obj, ResetType type)
     uint8_t iprio;
     int i, irq, rdzero;
 
+    riscv_revelator_reset(env);
+
     /* Initialized default priorities of local interrupts. */
     for (i = 0; i < ARRAY_SIZE(env->miprio); i++) {
         iprio = riscv_cpu_default_priority(i);
@@ -1249,6 +1254,12 @@ static void riscv_cpu_realize(DeviceState *dev, Error **errp)
         return;
     }
 
+#if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
+    if (cpu->revelator_enabled && !riscv_revelator_realize(cpu, errp)) {
+        return;
+    }
+#endif
+
     riscv_cpu_register_gdb_regs_for_features(cs);
 
 #if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
@@ -1274,6 +1285,9 @@ static void riscv_cpu_unrealize(DeviceState *dev)
     }
 #endif
     mcc->parent_unrealize(dev);
+#if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
+    riscv_revelator_unrealize(&cpu->env);
+#endif
 }
 
 bool riscv_cpu_accelerator_compatible(RISCVCPU *cpu)
@@ -2881,6 +2895,21 @@ static const Property riscv_cpu_properties[] = {
     DEFINE_PROP_UINT32("num-triggers", RISCVCPU, env.num_triggers,
                        RV_DEFAULT_NUM_TRIGGERS),
 #endif
+#if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
+    DEFINE_PROP_BOOL("revelator", RISCVCPU, revelator_enabled, false),
+    DEFINE_PROP_BOOL("revelator-data", RISCVCPU, revelator_issue_data, true),
+    DEFINE_PROP_BOOL("revelator-pte", RISCVCPU, revelator_issue_pte, true),
+    DEFINE_PROP_BOOL("revelator-arrive-first", RISCVCPU, revelator_arrive_first,
+                     false),
+    DEFINE_PROP_UINT32("revelator-l1-entries", RISCVCPU, revelator_l1_entries,
+                       16),
+    DEFINE_PROP_UINT32("revelator-l2-entries", RISCVCPU, revelator_l2_entries,
+                       64),
+    DEFINE_PROP_UINT32("revelator-degree", RISCVCPU, revelator_degree, 0),
+    DEFINE_PROP_UINT32("revelator-threshold", RISCVCPU, revelator_threshold, 10),
+    DEFINE_PROP_UINT32("revelator-window", RISCVCPU, revelator_window, 64),
+    DEFINE_PROP_UINT32("revelator-bandwidth", RISCVCPU, revelator_bandwidth, 3),
+#endif
 
     DEFINE_PROP_BOOL("short-isa-string", RISCVCPU, cfg.short_isa_string, false),
 
@@ -3186,6 +3215,10 @@ void riscv_isa_write_fdt(RISCVCPU *cpu, void *fdt, char *nodename)
 static void riscv_cpu_instance_finalize(Object *obj)
 {
     RISCVCPU *cpu = RISCV_CPU(obj);
+
+#if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
+    riscv_revelator_unrealize(&cpu->env);
+#endif
 
 #ifndef CONFIG_USER_ONLY
     g_clear_pointer(&cpu->pmu_timer, timer_free);

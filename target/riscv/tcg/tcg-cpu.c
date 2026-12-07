@@ -39,6 +39,7 @@
 #include "exec/icount.h"
 #include "target/riscv/tcg/debug.h"
 #include "target/riscv/tcg/csr.h"
+#include "revelator.h"
 #endif
 
 /* Hash that stores user set extensions */
@@ -299,6 +300,33 @@ static vaddr riscv_pointer_wrap(CPUState *cs, int mmu_idx,
     }
     return extract64(result, 0, 64 - pm_len);
 }
+
+static void riscv_tlb_observe_resolved(CPUState *cs, vaddr addr,
+                                      MMUAccessType type,
+                                      const CPUTLBEntryFull *full, bool refill)
+{
+    CPURISCVState *env = cpu_env(cs);
+    const struct CPUTLBRISCVLeaf *leaf = &full->extra.riscv;
+    RevelatorAccess access = riscv_revelator_begin(env, addr, type, refill);
+
+    if (access.level != REVELATOR_UNOBSERVED) {
+        hwaddr pa = full->phys_addr | (addr & ~TARGET_PAGE_MASK);
+
+        riscv_revelator_resolve(env, access, addr, true, pa,
+                                leaf->shift == PGSHIFT, leaf->pte_addr,
+                                leaf->shift, !leaf->data_uncached);
+    }
+}
+
+static void riscv_tlb_observe_flush(CPUState *cs, MMUIdxMap map)
+{
+    CPURISCVState *env = cpu_env(cs);
+
+    if ((map & ((1U << MMUIdx_U) | (1U << MMU_IDX_SS_WRITE))) &&
+        riscv_revelator_enabled(env)) {
+        riscv_revelator_flush(env);
+    }
+}
 #endif
 
 const TCGCPUOps riscv_tcg_ops = {
@@ -314,6 +342,9 @@ const TCGCPUOps riscv_tcg_ops = {
 
 #ifndef CONFIG_USER_ONLY
     .tlb_fill = riscv_cpu_tlb_fill,
+    .tlb_fill_demand = riscv_cpu_tlb_fill_demand,
+    .tlb_observe_resolved = riscv_tlb_observe_resolved,
+    .tlb_observe_flush = riscv_tlb_observe_flush,
     .pointer_wrap = riscv_pointer_wrap,
     .cpu_exec_interrupt = riscv_cpu_exec_interrupt,
     .cpu_exec_halt = riscv_cpu_has_work,

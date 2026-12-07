@@ -196,13 +196,6 @@ struct CPUClass {
     int max_as;
 };
 
-/*
- * Fix the number of mmu modes across all targets.
- * Current maximum is target/arm/.
- */
-#define NB_MMU_MODES 22
-typedef uint32_t MMUIdxMap;
-
 /* Use a fully associative victim tlb of 8 entries. */
 #define CPU_VTLB_SIZE 8
 
@@ -267,6 +260,13 @@ struct CPUTLBEntryFull {
             uint8_t shareability;
             bool guarded;
         } arm;
+        struct CPUTLBRISCVLeaf {
+            /* Sv48 PTE addresses are at most 56 bits wide. */
+            uint64_t pte_addr : 56;
+            /* Effective leaf size, including NAPOT, independent of PMP. */
+            uint64_t shift : 6;
+            uint64_t data_uncached : 1;
+        } riscv;
     } extra;
 };
 

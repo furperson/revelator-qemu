@@ -34,7 +34,9 @@
 #include "internals.h"
 #if !defined(CONFIG_USER_ONLY)
 #include "target/riscv/tcg/debug.h"
+#include "target/riscv/tcg/revelator.h"
 #endif
+
 
 /* CSR function table public API */
 void riscv_get_csr_ops(int csrno, riscv_csr_operations *ops)
@@ -4523,7 +4525,37 @@ static RISCVException write_satp(CPURISCVState *env, int csrno,
         return RISCV_EXCP_NONE;
     }
 
+    uint64_t old_satp = env->satp;
+
     env->satp = legalize_xatp(env, env->satp, val);
+    if (env->satp != old_satp) {
+        riscv_revelator_satp_changed(env);
+    }
+    return RISCV_EXCP_NONE;
+}
+
+static RISCVException revelator(CPURISCVState *env, int csrno)
+{
+    if (!riscv_revelator_enabled(env) || env->xl != MXL_RV64) {
+        return RISCV_EXCP_ILLEGAL_INST;
+    }
+    if (env->virt_enabled) {
+        return RISCV_EXCP_VIRT_INSTRUCTION_FAULT;
+    }
+    return RISCV_EXCP_NONE;
+}
+
+static RISCVException read_revelator(CPURISCVState *env, int csrno,
+                                     target_ulong *val)
+{
+    *val = riscv_revelator_csr_read(env, csrno);
+    return RISCV_EXCP_NONE;
+}
+
+static RISCVException write_revelator(CPURISCVState *env, int csrno,
+                                      target_ulong val, uintptr_t ra)
+{
+    riscv_revelator_csr_write(env, csrno, val);
     return RISCV_EXCP_NONE;
 }
 
@@ -6239,6 +6271,23 @@ riscv_csr_operations csr_ops[CSR_TABLE_SIZE] = {
 
     /* Supervisor Protection and Translation */
     [CSR_SATP]     = { "satp",     satp, read_satp,     write_satp     },
+
+    [CSR_REVELATOR_CTL] = { "revelator_ctl", revelator,
+                            read_revelator, write_revelator },
+    [CSR_REVELATOR_ID] = { "revelator_id", revelator,
+                           read_revelator, write_revelator },
+    [CSR_REVELATOR_SECRET] = { "revelator_secret", revelator,
+                               read_revelator, write_revelator },
+    [CSR_REVELATOR_SATP] = { "revelator_satp", revelator,
+                             read_revelator, write_revelator },
+    [CSR_REVELATOR_TIER1] = { "revelator_tier1", revelator,
+                              read_revelator, write_revelator },
+    [CSR_REVELATOR_TIER2] = { "revelator_tier2", revelator,
+                              read_revelator, write_revelator },
+    [CSR_REVELATOR_TIER3] = { "revelator_tier3", revelator,
+                              read_revelator, write_revelator },
+    [CSR_REVELATOR_FALLBACK] = { "revelator_fallback", revelator,
+                                 read_revelator, write_revelator },
 
     /* Supervisor-Level Window to Indirectly Accessed Registers (AIA) */
     [CSR_SISELECT]   = { "siselect",   csrind_or_aia_smode, NULL, NULL,

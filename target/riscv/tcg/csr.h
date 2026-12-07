@@ -12,6 +12,13 @@
 #include "exec/target_long.h"
 #include "cpu_bits.h"
 
+enum {
+    REVELATOR_ABI_VERSION = 1,
+    REVELATOR_CMD_DISABLE = 0,
+    REVELATOR_CMD_BIND = 1,
+    REVELATOR_CMD_UPDATE = 2,
+};
+
 RISCVException riscv_csrr(CPURISCVState *env, int csrno,
                           target_ulong *ret_value);
 

@@ -250,6 +250,16 @@
 #define CSR_SPTBR           0x180
 #define CSR_SATP            0x180
 
+/* Revelator prototype (custom S-mode read/write CSRs). */
+#define CSR_REVELATOR_CTL       0x5c0
+#define CSR_REVELATOR_ID        0x5c1
+#define CSR_REVELATOR_SECRET    0x5c2
+#define CSR_REVELATOR_SATP      0x5c3
+#define CSR_REVELATOR_TIER1     0x5c4
+#define CSR_REVELATOR_TIER2     0x5c5
+#define CSR_REVELATOR_TIER3     0x5c6
+#define CSR_REVELATOR_FALLBACK  0x5c7
+
 /* Supervisor-Level Window to Indirectly Accessed Registers (AIA) */
 #define CSR_SISELECT        0x150
 #define CSR_SIREG           0x151

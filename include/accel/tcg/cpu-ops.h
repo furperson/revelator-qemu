@@ -19,6 +19,7 @@
 #include "exec/memattrs.h"
 #include "exec/memop.h"
 #include "exec/mmu-access-type.h"
+#include "exec/tlb-common.h"
 #include "exec/vaddr.h"
 #include "accel/tcg/tb-cpu-state.h"
 #include "tcg/tcg-mo.h"
@@ -226,6 +227,34 @@ struct TCGCPUOps {
     bool (*tlb_fill)(CPUState *cpu, vaddr address, int size,
                      MMUAccessType access_type, int mmu_idx,
                      bool probe, uintptr_t retaddr);
+    /**
+     * @tlb_fill_demand: Optional demand-only variant of the legacy @tlb_fill.
+     *
+     * Used for data accesses, never for permission-only probes or fetches.
+     * When @defer_success is true, observe only a fault here: the caller
+     * reports the successful translation if it uses the resolved host pointer.
+     * Install the entry on success and raise on failure, as for @tlb_fill
+     * with probe=false.
+     */
+    void (*tlb_fill_demand)(CPUState *cpu, vaddr addr, int size,
+                            MMUAccessType access_type, int mmu_idx,
+                            bool defer_success, uintptr_t retaddr);
+    /**
+     * @tlb_observe_resolved: Observe a demand using a resolved TLB entry.
+     *
+     * TLB_OBSERVE routes data hits to the slow path. A caller that deferred
+     * success during refill may also report a new entry with @refill set.
+     */
+    void (*tlb_observe_resolved)(CPUState *cpu, vaddr addr,
+                                 MMUAccessType access_type,
+                                 const CPUTLBEntryFull *full, bool refill);
+    /**
+     * @tlb_observe_flush: Observe invalidation on the affected vCPU.
+     *
+     * Called for full, page and range invalidations of @idxmap, including
+     * remote work and when the software TLB had nothing to flush.
+     */
+    void (*tlb_observe_flush)(CPUState *cpu, MMUIdxMap idxmap);
     /**
      * @pointer_wrap:
      *

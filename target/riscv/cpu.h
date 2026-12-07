@@ -367,6 +367,9 @@ struct CPUArchState {
     uint64_t vsie;
 
     uint64_t satp;   /* since: priv-1.10.0 */
+#ifdef CONFIG_TCG
+    struct RISCVRevelator *revelator;
+#endif
     uint64_t stval;
     uint64_t medeleg;
 
@@ -592,6 +595,18 @@ struct ArchCPU {
     /* Configuration Settings */
     RISCVCPUConfig cfg;
     RISCVSATPModes satp_modes;
+#if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
+    bool revelator_enabled;
+    bool revelator_issue_data;
+    bool revelator_issue_pte;
+    bool revelator_arrive_first;
+    uint32_t revelator_l1_entries;
+    uint32_t revelator_l2_entries;
+    uint32_t revelator_degree;
+    uint32_t revelator_threshold;
+    uint32_t revelator_window;
+    uint32_t revelator_bandwidth;
+#endif
 
     QEMUTimer *pmu_timer;
     /* A bitmask of Available programmable counters */
